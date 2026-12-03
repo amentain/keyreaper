@@ -195,8 +195,9 @@ RouterOS is different enough to know about:
   (OpenSSH's `UpdateHostKeys` can do the client side).
 * Linux `chattr +i` is detected only when the write fails (then rolled back).
 * `doas` instead of `sudo` for non-root logins (FreeBSD/OpenBSD).
-* RouterOS: reading keys is checked against a real 7.25.2; adding and
-  removing are tested against a simulated device only.
+* RouterOS: reading keys, the `add key=` syntax and error messages are
+  checked against a real 7.25.2; a full add/remove cycle only against a
+  simulated device.
 * Post-quantum *signature* keys: OpenSSH has PQ key exchange
   (`mlkem768x25519-sha256`) but no PQ user keys yet; `ssh-ed25519` is the
   target for now. Unknown future key types are already parsed generically.
