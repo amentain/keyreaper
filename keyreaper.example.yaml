@@ -1,9 +1,9 @@
-# keyreaper.example.yaml — copy to keyreaper.yaml and edit.
+# keyreaper.example.yaml — copy to ~/.config/keyreaper/config.yml and edit.
 
 inventory:
   sources:
     - ssh_config: ~/.ssh/config      # concrete Host aliases (no wildcards); Include is followed
-    - file: hosts.txt                # one host per line, # comments
+    - file: hosts.txt                # one host per line, # comments; relative to this config file
     - hosts: [lb-01, ch-01.example.net, root@10.0.0.7]
   user: root                         # empty = whatever ssh_config says
   identity: ~/.ssh/id_rsa_old        # key keyreaper logs in with (empty = ssh-agent / defaults)

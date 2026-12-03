@@ -35,10 +35,12 @@ Usage:
   keyreaper apply    [flags]          change authorized_keys (backup + login test + auto-rollback)
   keyreaper rollback [flags] <host>   restore the files changed by the last apply on <host>
   keyreaper whois    [flags] <ref>    who owns a key and where it lives (ref: fingerprint, name or .pub file)
+  keyreaper sow      [-t TYPE] [-n]   found ~/.ssh/id_rsa or id_dsa? generate an ed25519 key and add the swap to the config
   keyreaper version
 
 Common flags:
-  -c FILE       config file (default keyreaper.yaml)
+  -c FILE       config file (default: $KEYREAPER_CONFIG, else ./keyreaper.yaml
+                if it exists, else ~/.config/keyreaper/config.yml)
   -limit GLOBS  only hosts matching these comma-separated globs
   -j N          parallel hosts (default: inventory.parallel or 8)
   -offline      do not fetch keys from GitHub/GitLab
@@ -77,6 +79,8 @@ func main() {
 		err = cmdRollback(ctx, args)
 	case "whois":
 		err = cmdWhois(ctx, args)
+	case "sow":
+		err = cmdSow(ctx, args)
 	case "version", "-v", "--version":
 		fmt.Println("keyreaper", version)
 	case "help", "-h", "--help":
@@ -105,7 +109,7 @@ type common struct {
 func commonFlags(name string) (*flag.FlagSet, *common) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	c := &common{}
-	fs.StringVar(&c.cfgPath, "c", "keyreaper.yaml", "config file")
+	fs.StringVar(&c.cfgPath, "c", "", "config file")
 	fs.StringVar(&c.limit, "limit", "", "comma-separated host globs")
 	fs.IntVar(&c.parallel, "j", 0, "parallel hosts")
 	fs.BoolVar(&c.offline, "offline", false, "do not fetch forge keys")
@@ -145,7 +149,7 @@ func parse(fs *flag.FlagSet, args []string) error {
 }
 
 func newApp(ctx context.Context, c *common, needVerify bool) (*app, error) {
-	cfg, err := config.Load(c.cfgPath)
+	cfg, err := config.Load(config.Resolve(c.cfgPath))
 	if err != nil {
 		return nil, err
 	}
@@ -565,7 +569,7 @@ func cmdRollback(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	cfg, err := config.Load(c.cfgPath)
+	cfg, err := config.Load(config.Resolve(c.cfgPath))
 	if err != nil {
 		return err
 	}
@@ -598,7 +602,7 @@ func cmdWhois(ctx context.Context, args []string) error {
 		return errors.New("usage: keyreaper whois <fingerprint | name | file.pub>")
 	}
 	ref := fs.Arg(0)
-	cfg, err := config.Load(c.cfgPath)
+	cfg, err := config.Load(config.Resolve(c.cfgPath))
 	if err != nil {
 		return err
 	}
