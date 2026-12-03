@@ -23,11 +23,11 @@ import (
 // the config, so that "keyreaper plan/apply" rolls it out.
 func cmdSow(ctx context.Context, args []string) error {
 	fl := flag.NewFlagSet("sow", flag.ContinueOnError)
-	cfgFlag := fl.String("c", "", "config file (default: $KEYREAPER_CONFIG, ./keyreaper.yaml, "+tildePath(config.DefaultPath())+")")
-	typ := fl.String("t", "ed25519", "new key type: "+strings.Join(localkeys.Types, ", "))
-	comment := fl.String("C", "", "comment for the new key (default: ssh-keygen's user@host)")
-	dir := fl.String("ssh-dir", localkeys.SSHDir(), "where the keys live")
-	dry := fl.Bool("n", false, "only show what would happen")
+	cfgFlag := fl.String("c", "", "config `FILE` to update (default: $KEYREAPER_CONFIG, else ./keyreaper.yaml if it exists, else ~/.config/keyreaper/config.yml)")
+	typ := fl.String("t", "ed25519", "new key `TYPE`: "+strings.Join(localkeys.Types, ", ")+" (the -sk types live on a FIDO token such as a YubiKey)")
+	comment := fl.String("C", "", "set the new key's `COMMENT` (default: ssh-keygen's user@host)")
+	dir := fl.String("ssh-dir", localkeys.SSHDir(), "look for the old keys and create the new one in `DIR`")
+	dry := fl.Bool("n", false, "dry run: show what was found and what would be done, change nothing")
 	if err := parse(fl, args); err != nil {
 		return err
 	}

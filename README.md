@@ -52,6 +52,8 @@ keyreaper rollback lb-01                      # undo the last apply on a host
 
 Common flags: `-c FILE`, `-limit 'web-*,lb-*'`, `-j 16`, `-offline` (skip
 GitHub/GitLab), `-local` (run against this machine, for testing).
+`keyreaper help <command>` (or `<command> -h`) explains a command in full:
+what it reads and changes, its flags, examples and exit codes.
 `scan -json` prints the full key map for your own tooling.
 
 ## Files
