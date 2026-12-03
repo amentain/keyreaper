@@ -8,8 +8,10 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -29,22 +31,28 @@ var version = "0.1.0-dev"
 
 const usage = `keyreaper — reaps dead SSH keys, sows new ones
 
-Usage:
-  keyreaper scan     [flags]          map every authorized key on every host
-  keyreaper plan     [flags]          show what apply would change (no writes)
-  keyreaper apply    [flags]          change authorized_keys (backup + login test + auto-rollback)
-  keyreaper rollback [flags] <host>   restore the files changed by the last apply on <host>
-  keyreaper whois    [flags] <ref>    who owns a key and where it lives (ref: fingerprint, name or .pub file)
-  keyreaper sow      [-t TYPE] [-n]   found ~/.ssh/id_rsa or id_dsa? generate an ed25519 key and add the swap to the config
-  keyreaper version
+Usage: keyreaper <command> [flags] [args]
 
-Common flags:
-  -c FILE       config file (default: $KEYREAPER_CONFIG, else ./keyreaper.yaml
-                if it exists, else ~/.config/keyreaper/config.yml)
-  -limit GLOBS  only hosts matching these comma-separated globs
-  -j N          parallel hosts (default: inventory.parallel or 8)
-  -offline      do not fetch keys from GitHub/GitLab
-  -local        run against this machine instead of the inventory (testing)
+Your own key:
+  sow                 ~/.ssh/id_rsa or id_dsa found? create an ed25519 key
+                      and add the swap to the config
+
+Fleet:
+  scan                map every authorized key on every host
+  whois <ref>         who owns a key and where it lives (fingerprint, name
+                      or .pub file), from the last scan
+  plan                show what apply would change (no writes)
+  apply               change authorized_keys: backup, login test,
+                      automatic rollback
+  rollback <host>     restore the files changed by an apply on <host>
+
+Other:
+  version             print the version
+  help <command>      detailed help for a command (same as <command> -h)
+
+Config: -c FILE, else $KEYREAPER_CONFIG, else ./keyreaper.yaml if it exists,
+else ~/.config/keyreaper/config.yml.
+Long flags work with one or two dashes: --limit and -limit are the same.
 `
 
 type app struct {
@@ -66,28 +74,24 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	cmd, args := os.Args[1], os.Args[2:]
+	var code int
 	var err error
-	code := 0
-	switch cmd, args := os.Args[1], os.Args[2:]; cmd {
-	case "scan":
-		err = cmdScan(ctx, args)
-	case "plan":
-		_, err = cmdPlanApply(ctx, args, false)
-	case "apply":
-		code, err = cmdPlanApply(ctx, args, true)
-	case "rollback":
-		err = cmdRollback(ctx, args)
-	case "whois":
-		err = cmdWhois(ctx, args)
-	case "sow":
-		err = cmdSow(ctx, args)
+	switch cmd {
 	case "version", "-v", "--version":
 		fmt.Println("keyreaper", version)
 	case "help", "-h", "--help":
-		fmt.Print(usage)
+		code, err = cmdHelp(ctx, args)
 	default:
-		fmt.Fprintf(os.Stderr, "unknown command %q\n\n%s", cmd, usage)
-		os.Exit(2)
+		run, ok := commands[cmd]
+		if !ok {
+			fmt.Fprintf(os.Stderr, "unknown command %q\n\n%s", cmd, usage)
+			os.Exit(2)
+		}
+		code, err = run(ctx, args)
+	}
+	if errors.Is(err, flag.ErrHelp) {
+		os.Exit(0)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "keyreaper:", err)
@@ -98,6 +102,17 @@ func main() {
 	os.Exit(code)
 }
 
+// commands maps a command name to its entry point. Each one parses its
+// flags first, so "<cmd> -h" prints the help and does nothing else.
+var commands = map[string]func(context.Context, []string) (int, error){
+	"scan":     func(ctx context.Context, a []string) (int, error) { return 0, cmdScan(ctx, a) },
+	"plan":     func(ctx context.Context, a []string) (int, error) { return cmdPlanApply(ctx, a, false) },
+	"apply":    func(ctx context.Context, a []string) (int, error) { return cmdPlanApply(ctx, a, true) },
+	"rollback": func(ctx context.Context, a []string) (int, error) { return 0, cmdRollback(ctx, a) },
+	"whois":    func(ctx context.Context, a []string) (int, error) { return 0, cmdWhois(ctx, a) },
+	"sow":      func(ctx context.Context, a []string) (int, error) { return 0, cmdSow(ctx, a) },
+}
+
 type common struct {
 	cfgPath  string
 	limit    string
@@ -106,14 +121,36 @@ type common struct {
 	local    bool
 }
 
-func commonFlags(name string) (*flag.FlagSet, *common) {
+// commonFlags defines the shared flags a command uses: all of them, or
+// only those named.
+func commonFlags(name string, only ...string) (*flag.FlagSet, *common) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	c := &common{}
-	fs.StringVar(&c.cfgPath, "c", "", "config file")
-	fs.StringVar(&c.limit, "limit", "", "comma-separated host globs")
-	fs.IntVar(&c.parallel, "j", 0, "parallel hosts")
-	fs.BoolVar(&c.offline, "offline", false, "do not fetch forge keys")
-	fs.BoolVar(&c.local, "local", false, "run against this machine")
+	defs := []struct {
+		name string
+		def  func()
+	}{
+		{"c", func() {
+			fs.StringVar(&c.cfgPath, "c", "", "config `FILE` (default: $KEYREAPER_CONFIG, else ./keyreaper.yaml if it exists, else ~/.config/keyreaper/config.yml)")
+		}},
+		{"limit", func() {
+			fs.StringVar(&c.limit, "limit", "", "only hosts matching these comma-separated `GLOBS`, e.g. 'web-*,lb-01'")
+		}},
+		{"j", func() {
+			fs.IntVar(&c.parallel, "j", 0, "talk to `N` hosts at once (default: inventory.parallel, else 8)")
+		}},
+		{"offline", func() {
+			fs.BoolVar(&c.offline, "offline", false, "do not fetch keys from GitHub/GitLab for the registry")
+		}},
+		{"local", func() {
+			fs.BoolVar(&c.local, "local", false, "work on this machine instead of the inventory (testing)")
+		}},
+	}
+	for _, d := range defs {
+		if len(only) == 0 || slices.Contains(only, d.name) {
+			d.def()
+		}
+	}
 	return fs, c
 }
 
@@ -145,7 +182,17 @@ func parse(fs *flag.FlagSet, args []string) error {
 			}
 		}
 	}
-	return fs.Parse(append(flags, pos...))
+	fs.SetOutput(io.Discard) // errors are reported by main, help by printHelp
+	fs.Usage = func() {}
+	err := fs.Parse(append(flags, pos...))
+	if errors.Is(err, flag.ErrHelp) {
+		printHelp(os.Stdout, fs)
+		return err
+	}
+	if err != nil {
+		return fmt.Errorf("%w (see 'keyreaper help %s')", err, fs.Name())
+	}
+	return nil
 }
 
 func newApp(ctx context.Context, c *common, needVerify bool) (*app, error) {
@@ -176,7 +223,7 @@ func newApp(ctx context.Context, c *common, needVerify bool) (*app, error) {
 			hosts = inventory.Filter(hosts, strings.Split(c.limit, ","))
 		}
 		if len(hosts) == 0 {
-			return nil, errors.New("no hosts (check inventory.sources and -limit)")
+			return nil, errors.New("no hosts (check inventory.sources and --limit)")
 		}
 		a.hosts = hosts
 		if a.ctlDir, err = remote.NewControlDir(); err != nil {
@@ -273,7 +320,7 @@ func hostNotes(d *remote.HostData) []string {
 
 func cmdScan(ctx context.Context, args []string) error {
 	fs, c := commonFlags("scan")
-	jsonOut := fs.Bool("json", false, "print the key map as JSON")
+	jsonOut := fs.Bool("json", false, "print hosts and the key map as JSON instead of a table")
 	if err := parse(fs, args); err != nil {
 		return err
 	}
@@ -441,7 +488,10 @@ func cmdPlanApply(ctx context.Context, args []string, apply bool) (int, error) {
 		name = "apply"
 	}
 	fs, c := commonFlags(name)
-	yes := fs.Bool("yes", false, "do not ask for confirmation")
+	yes := new(bool)
+	if apply {
+		yes = fs.Bool("yes", false, "apply without asking you to type \"reap\"")
+	}
 	if err := parse(fs, args); err != nil {
 		return 2, err
 	}
@@ -556,13 +606,13 @@ func (a *app) applyHost(ctx context.Context, hp hostPlan, ts string) string {
 // ---------------------------------------------------------------- rollback
 
 func cmdRollback(ctx context.Context, args []string) error {
-	fs, c := commonFlags("rollback")
-	ts := fs.String("ts", "", "journal timestamp (default: latest)")
+	fs, c := commonFlags("rollback", "c", "local")
+	ts := fs.String("ts", "", "restore the apply journaled at `TIMESTAMP`, e.g. 20261203T101500Z (default: the latest)")
 	if err := parse(fs, args); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {
-		return errors.New("usage: keyreaper rollback [-ts TS] <host>")
+		return errors.New("usage: keyreaper rollback [--ts TS] <host>")
 	}
 	host := fs.Arg(0)
 	j, err := state.LoadJournal(host, *ts)
@@ -594,7 +644,7 @@ func cmdRollback(ctx context.Context, args []string) error {
 // ---------------------------------------------------------------- whois
 
 func cmdWhois(ctx context.Context, args []string) error {
-	fs, c := commonFlags("whois")
+	fs, c := commonFlags("whois", "c", "offline")
 	if err := parse(fs, args); err != nil {
 		return err
 	}
