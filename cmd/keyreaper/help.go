@@ -127,9 +127,9 @@ Retire your own legacy key. sow looks for ~/.ssh/id_rsa and ~/.ssh/id_dsa
 (reading the .pub, or "ssh-keygen -y" if there is only the private key).
 If there is none it says so and changes nothing. Otherwise it:
 
-  1. creates the new key with ssh-keygen (it asks for a passphrase; -sk
-     types want a touch of the token). An existing ~/.ssh/id_ed25519 is
-     reused, never overwritten;
+  1. creates the new key with ssh-keygen. It asks for a passphrase; the
+     FIDO types (ed25519-sk, ecdsa-sk) also want a touch of the token.
+     An existing ~/.ssh/id_ed25519 is reused, never overwritten;
   2. edits the config, keeping its comments:
        registry.keys    the old keys, named id_rsa@<hostname>
        replace          rule sow@<hostname>: old keys -> the new one, in

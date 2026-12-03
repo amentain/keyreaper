@@ -24,7 +24,7 @@ import (
 func cmdSow(ctx context.Context, args []string) error {
 	fl := flag.NewFlagSet("sow", flag.ContinueOnError)
 	cfgFlag := fl.String("c", "", "config `FILE` to update (default: $KEYREAPER_CONFIG, else ./keyreaper.yaml if it exists, else ~/.config/keyreaper/config.yml)")
-	typ := fl.String("t", "ed25519", "new key `TYPE`: "+strings.Join(localkeys.Types, ", ")+" (the -sk types live on a FIDO token such as a YubiKey)")
+	typ := fl.String("t", "ed25519", "new key `TYPE`: ed25519, or ed25519-sk / ecdsa-sk for a FIDO token such as a YubiKey")
 	comment := fl.String("C", "", "set the new key's `COMMENT` (default: ssh-keygen's user@host)")
 	dir := fl.String("ssh-dir", localkeys.SSHDir(), "look for the old keys and create the new one in `DIR`")
 	dry := fl.Bool("n", false, "dry run: show what was found and what would be done, change nothing")
