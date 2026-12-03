@@ -19,6 +19,7 @@ import (
 
 	"github.com/amentain/keyreaper/internal/config"
 	"github.com/amentain/keyreaper/internal/inventory"
+	"github.com/amentain/keyreaper/internal/localkeys"
 	"github.com/amentain/keyreaper/internal/plan"
 	"github.com/amentain/keyreaper/internal/registry"
 	"github.com/amentain/keyreaper/internal/remote"
@@ -66,6 +67,9 @@ type app struct {
 	mu      sync.Mutex
 	runners []remote.Runner
 	dial    func(host string) remote.Runner // tests: replaces ssh
+	// verifyProblem: the login test could not use verify_identity
+	// (passphrase, not in ssh-agent). apply refuses, plan warns.
+	verifyProblem error
 }
 
 func main() {
@@ -241,6 +245,9 @@ func newApp(ctx context.Context, c *common, needVerify bool) (*app, error) {
 			return nil, fmt.Errorf("%s.pub: %w", cfg.Inventory.VerifyIdentity, err)
 		}
 		a.verifFP = k.SHA256()
+		if !c.local {
+			a.verifyProblem = localkeys.Usable(ctx, cfg.Inventory.VerifyIdentity, k)
+		}
 	}
 	return a, nil
 }
@@ -627,6 +634,12 @@ func cmdPlanApply(ctx context.Context, args []string, apply bool) (int, error) {
 		return 1, err
 	}
 	defer a.close()
+	if a.verifyProblem != nil {
+		if apply {
+			return 1, fmt.Errorf("login test would fail on every host: %w", a.verifyProblem)
+		}
+		fmt.Printf("! verify_identity: %v\n\n", a.verifyProblem)
+	}
 	fetchedHosts := a.fetchAll(ctx)
 	var plans []hostPlan
 	var nHosts, nFiles, nRemoved, nAdded, nBlocked, nFailed int
