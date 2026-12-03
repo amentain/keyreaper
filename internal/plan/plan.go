@@ -88,10 +88,22 @@ func Compile(cfg *config.Config, reg *registry.Registry) (*Rules, error) {
 		}
 		rr := replaceRule{name: name, old: resolve(name, c.Old...), keepOpts: c.KeepOpts()}
 		for _, n := range c.New {
+			if config.IsName(n) {
+				ks, lines, err := r.newByName(reg, n)
+				if err != nil {
+					errs = append(errs, fmt.Errorf("%s: new: %w", name, err))
+				}
+				rr.newKeys = append(rr.newKeys, ks...)
+				rr.newLines = append(rr.newLines, lines...)
+				continue
+			}
 			k, err := sshkey.ParseAuthorizedKey(n)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", name, err))
 				continue
+			}
+			if j, ok := r.reapedBy(k); ok {
+				errs = append(errs, fmt.Errorf("%s: new key %s would itself be reaped by reap[%d]", name, k.Label(), j))
 			}
 			rr.newKeys = append(rr.newKeys, k)
 			rr.newLines = append(rr.newLines, strings.Join(strings.Fields(n), " "))
@@ -99,6 +111,52 @@ func Compile(cfg *config.Config, reg *registry.Registry) (*Rules, error) {
 		r.replace = append(r.replace, rr)
 	}
 	return r, errors.Join(errs...)
+}
+
+// newByName resolves a registry name in replace.new to the keys it stands
+// for. Each needs its text, not just a fingerprint, to be written out.
+func (r *Rules) newByName(reg *registry.Registry, n string) ([]*sshkey.Key, []string, error) {
+	es := reg.Named(n)
+	if len(es) == 0 {
+		return nil, nil, fmt.Errorf("unknown registry name %q (GitHub/GitLab names are not known with --offline)", n)
+	}
+	var keys []*sshkey.Key
+	var lines []string
+	for _, e := range es {
+		if e.Key == nil {
+			return nil, nil, fmt.Errorf("%q is known only by fingerprint %s; give it a key: in registry.keys to add it to hosts", n, e.FP)
+		}
+		if j, ok := r.reapedBy(e.Key); ok {
+			return nil, nil, fmt.Errorf("%q: %s would itself be reaped by reap[%d]", n, e.Key.Label(), j)
+		}
+		comment := e.Key.Comment
+		if comment == "" {
+			comment = n
+		}
+		keys = append(keys, e.Key)
+		lines = append(lines, e.Key.Marshal()+" "+strings.Join(strings.Fields(comment), " "))
+	}
+	return keys, lines, nil
+}
+
+// reapedBy returns the index of the reap rule that would remove k from a
+// file (except lists honoured; a CA line is not considered).
+func (r *Rules) reapedBy(k *sshkey.Key) (int, bool) {
+	for _, rr := range r.reap {
+		if hasFP(rr.except, k) {
+			continue
+		}
+		if rr.fps != nil {
+			if hasFP(rr.fps, k) {
+				return rr.idx, true
+			}
+			continue
+		}
+		if config.TypeMatches(rr.typ, k) && (rr.maxBits == 0 || (k.Bits > 0 && k.Bits <= rr.maxBits)) {
+			return rr.idx, true
+		}
+	}
+	return 0, false
 }
 
 func autoReason(c config.ReapRule) string {

@@ -145,9 +145,10 @@ If there is none it says so and changes nothing. Otherwise it:
      FIDO types (ed25519-sk, ecdsa-sk) also want a touch of the token.
      An existing ~/.ssh/id_ed25519 is reused, never overwritten;
   2. edits the config, keeping its comments:
-       registry.keys    the old keys, named id_rsa@<hostname>
-       replace          rule sow@<hostname>: old keys -> the new one, in
-                        place, keeping from=/command= options
+       registry.keys    the old keys, named id_rsa@<hostname>, and the
+                        new one, named id_ed25519@<hostname>
+       replace          rule sow@<hostname>: old keys -> the new one (by
+                        name), in place, keeping from=/command= options
        inventory.verify_identity
                         the new key, if keyreaper logs in with the old one
                         or with ssh defaults (a dedicated login key is left

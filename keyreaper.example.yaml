@@ -37,7 +37,7 @@ reap:                                # removed wherever found (one selector per 
 replace:                             # any of old -> all of new, in place
   - name: xeenon-migration
     old: [xeenon-old-rsa]            # registry names or fingerprints
-    new:
-      - "ssh-ed25519 AAAA... xeenon@mbp"
+    new:                             # key lines, or registry names that hold whole keys:
+      - xeenon-mbp                   #   a registry.keys entry with key:
       - "ssh-ed25519 AAAA... xeenon@yubikey"
     keep_options: true               # carry from=, command=, no-pty... over to the new keys

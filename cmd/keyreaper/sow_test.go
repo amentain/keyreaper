@@ -9,6 +9,8 @@ import (
 
 	"github.com/amentain/keyreaper/internal/config"
 	"github.com/amentain/keyreaper/internal/localkeys"
+	"github.com/amentain/keyreaper/internal/plan"
+	"github.com/amentain/keyreaper/internal/registry"
 	"github.com/amentain/keyreaper/internal/testkeys"
 )
 
@@ -55,8 +57,17 @@ echo private > "$f"; echo "`+newK+`" > "$f.pub"
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.Replace) != 1 || cfg.Replace[0].New[0] != newK || !strings.HasPrefix(cfg.Replace[0].Name, "sow@") {
+	// The new key is registered by name and the rule refers to the name.
+	if len(cfg.Replace) != 1 || !strings.HasPrefix(cfg.Replace[0].New[0], "id_ed25519@") || !strings.HasPrefix(cfg.Replace[0].Name, "sow@") {
 		t.Fatalf("%+v", cfg.Replace)
+	}
+	reg, _ := registry.Build(ctx, cfg, registry.BuildOptions{})
+	rules, err := plan.Compile(cfg, reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := rules.File(oldK + "\n"); !strings.Contains(p.New, newK) {
+		t.Fatalf("the name must resolve to the new key: %q", p.New)
 	}
 	if cfg.Inventory.VerifyIdentity != filepath.Join(ssh, "id_ed25519") {
 		t.Fatalf("verify_identity %q", cfg.Inventory.VerifyIdentity)

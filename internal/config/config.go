@@ -67,6 +67,8 @@ type ReapRule struct {
 }
 
 // ReplaceRule swaps any of Old (names or fingerprints) for all of New.
+// Each New entry is a public key line, or a registry name whose keys
+// (all of them, e.g. every key of a GitHub user) are added.
 type ReplaceRule struct {
 	Name        string   `yaml:"name" json:"name"`
 	Old         []string `yaml:"old" json:"old"`
@@ -155,20 +157,22 @@ func (c *Config) Validate() error {
 			errs = append(errs, fmt.Errorf("%s: old and new must both be non-empty", label))
 		}
 		for _, n := range r.New {
-			k, err := sshkey.ParseAuthorizedKey(n)
-			if err != nil {
+			if IsName(n) {
+				continue // resolved against the registry by plan.Compile
+			}
+			if _, err := sshkey.ParseAuthorizedKey(n); err != nil {
 				errs = append(errs, fmt.Errorf("%s: new key: %v", label, err))
-				continue
 			}
-			for j, rr := range c.Reap {
-				if rr.Type != "" && TypeMatches(rr.Type, k) && (rr.MaxBits == 0 || (k.Bits > 0 && k.Bits <= rr.MaxBits)) {
-					errs = append(errs, fmt.Errorf("%s: new key %s would itself be reaped by reap[%d]", label, k.Label(), j))
-				}
-			}
+			// Whether a reap rule would remove it is checked by plan.Compile,
+			// which knows the registry (names, except lists).
 		}
 	}
 	return errors.Join(errs...)
 }
+
+// IsName reports whether a replace.new entry is a registry name rather
+// than a key line ("<type> <base64> [comment]"): a name is one word.
+func IsName(s string) bool { return len(strings.Fields(s)) == 1 }
 
 // TypeMatches matches a rule type ("rsa", "ssh-rsa", "ecdsa", ...) to a key.
 func TypeMatches(ruleType string, k *sshkey.Key) bool {
