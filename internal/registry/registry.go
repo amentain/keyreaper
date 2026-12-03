@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -74,6 +75,18 @@ func (r *Registry) Resolve(ref string) ([]string, error) {
 		return fps, nil
 	}
 	return nil, fmt.Errorf("unknown key reference %q (not a fingerprint and not a registry name)", ref)
+}
+
+// Named returns the distinct entries registered under name, in the order
+// they were added.
+func (r *Registry) Named(name string) []*Entry {
+	var out []*Entry
+	for _, f := range r.byName[name] {
+		if e := r.byFP[f]; !slices.Contains(out, e) {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // Entries returns all distinct entries.

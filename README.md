@@ -81,9 +81,10 @@ one, it runs `ssh-keygen` for the new key (it asks for a passphrase; an
 existing `id_ed25519` is reused, never overwritten) and edits the config,
 keeping its comments:
 
-* the old keys go to `registry.keys` as `id_rsa@<hostname>`;
-* a `replace` rule `sow@<hostname>` swaps them for the new key, keeping
-  `from=`/`command=` options;
+* the old keys go to `registry.keys` as `id_rsa@<hostname>`, the new one as
+  `id_ed25519@<hostname>`;
+* a `replace` rule `sow@<hostname>` swaps them for the new key (by that
+  name), keeping `from=`/`command=` options;
 * `inventory.verify_identity` is pointed at the new key when keyreaper logs
   in with the old one (or with ssh defaults), so the lockout guard and login
   test check the key that will remain. If you log in with some other key
@@ -113,13 +114,17 @@ Flags: `-n` dry run, `-t ed25519|ed25519-sk|ecdsa-sk`, `-C COMMENT`,
   `dsa`, `ecdsa`, …) with optional `max_bits` and `except`.
 * **replace** removes any of `old` and inserts all of `new` at the same
   position, keeping the old line's options (`from=`, `command=`, …) unless
-  `keep_options: false`. A new key that is already authorized in that file is
+  `keep_options: false`. `new` takes public key lines or registry names. A
+  name adds every key registered under it (all keys of a GitHub user, say),
+  so it must stand for whole keys: a `registry.keys` entry with `key:`, a
+  `local` file or a forge, not an entry with only `fingerprint:`. A new key that is already authorized in that file is
   not added twice.
 * `replace` wins over `reap` for the same key.
 * Keys that match no rule are **never** touched; unparseable lines are kept
   byte-for-byte; files with nothing to change are not rewritten.
 * Unknown names in rules are errors — a typo must not silently match nothing.
-  A `new` key that a `reap` rule would remove is a config error too.
+  A `new` key that a `reap` rule would remove (its `except` honoured) is a
+  config error too.
 
 ## Safety model
 

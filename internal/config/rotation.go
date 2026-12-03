@@ -6,6 +6,9 @@ type Rotation struct {
 	Rule string     // replace rule name, e.g. "sow@mbp"
 	Old  []NamedKey // registered under registry.keys
 	New  string     // public key line of the new key
+	// NewName, if set, registers New under registry.keys and the rule
+	// refers to it by name; else the rule carries the key line itself.
+	NewName string
 	// NewIdentity is the new private key path as it should appear in the
 	// config (e.g. "~/.ssh/id_ed25519"). verify_identity is pointed at it
 	// when keyreaper currently logs in with one of the old keys.

@@ -74,7 +74,8 @@ func cmdSow(ctx context.Context, args []string) error {
 	fmt.Printf("%-7s %-24s %-10s %s\n", state, tildePath(nk.Path), nk.Pub.Label(), nk.Pub.SHA256())
 
 	host := shortHostname()
-	rot := config.Rotation{Rule: "sow@" + host, New: nk.Line, NewIdentity: tildePath(nk.Path)}
+	rot := config.Rotation{Rule: "sow@" + host, New: nk.Line, NewName: filepath.Base(nk.Path) + "@" + host,
+		NewIdentity: tildePath(nk.Path)}
 	for _, k := range old {
 		rot.Old = append(rot.Old, config.NamedKey{Name: filepath.Base(k.Path) + "@" + host, Key: k.Line})
 		rot.OldPaths = append(rot.OldPaths, k.Path)

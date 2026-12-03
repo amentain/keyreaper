@@ -86,3 +86,40 @@ reap:
 		t.Fatal("want conflict error")
 	}
 }
+
+func TestAddRotationNewName(t *testing.T) {
+	oldK, newK := testkeys.RSA(1024, "me@old"), testkeys.Ed25519("me@new")
+	r := rot(oldK, newK)
+	r.NewName = "id_ed25519@mbp"
+	out, _, err := AddRotation(nil, "/", r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := loadBytes(t, out)
+	if len(c.Registry.Keys) != 2 || c.Registry.Keys[1].Name != "id_ed25519@mbp" || c.Registry.Keys[1].Key != newK ||
+		len(c.Replace[0].New) != 1 || c.Replace[0].New[0] != "id_ed25519@mbp" {
+		t.Fatalf("%s", out)
+	}
+	if again, _, _ := AddRotation(out, "/", r); string(again) != string(out) {
+		t.Fatalf("not idempotent:\n%s", again)
+	}
+	// A config written before names (new: [<key line>]) is not touched
+	// beyond registering the name.
+	old, _, _ := AddRotation(nil, "/", rot(oldK, newK))
+	out, _, _ = AddRotation(old, "/", r)
+	if c := loadBytes(t, out); len(c.Replace[0].New) != 1 || c.Replace[0].New[0] != newK {
+		t.Fatalf("%s", out)
+	}
+}
+
+func loadBytes(t *testing.T, out []byte) Config {
+	t.Helper()
+	var c Config
+	if err := decode(out, &c); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}

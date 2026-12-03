@@ -32,12 +32,17 @@ func AddRotation(src []byte, base string, r Rotation) ([]byte, []string, error) 
 	root := doc.Content[0]
 	var notes []string
 
-	// registry.keys: one entry per old key, matched by name.
+	// registry.keys: one entry per old key (and the new one, if named),
+	// matched by name.
 	keys, err := seqAt(root, "registry", "keys")
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, o := range r.Old {
+	named := r.Old
+	if r.NewName != "" {
+		named = append(slices.Clone(r.Old), NamedKey{Name: r.NewName, Key: r.New})
+	}
+	for _, o := range named {
 		if e := findByName(keys, o.Name); e != nil {
 			if v := mapGet(e, "key"); v != nil && sameKey(v.Value, o.Key) {
 				continue
@@ -66,8 +71,21 @@ func AddRotation(src []byte, base string, r Rotation) ([]byte, []string, error) 
 			oldSeq.Content = append(oldSeq.Content, str(o.Name))
 		}
 	}
-	if !slices.ContainsFunc(newSeq.Content, func(n *yaml.Node) bool { return sameKey(n.Value, r.New) }) {
-		newSeq.Content = append(newSeq.Content, str(r.New))
+	// The new key may already be there as its line or as any registry name
+	// that holds it.
+	isNew := func(n *yaml.Node) bool {
+		if sameKey(n.Value, r.New) {
+			return true
+		}
+		e := findByName(keys, n.Value)
+		return e != nil && sameKey(scalar(e, "key"), r.New)
+	}
+	if !slices.ContainsFunc(newSeq.Content, isNew) {
+		if r.NewName != "" {
+			newSeq.Content = append(newSeq.Content, str(r.NewName))
+		} else {
+			newSeq.Content = append(newSeq.Content, str(r.New))
+		}
 	}
 
 	// inventory.verify_identity: the lockout guard must look for the new key

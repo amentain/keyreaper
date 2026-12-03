@@ -182,7 +182,8 @@ func TestNewKeyThatWouldBeReapedIsInvalid(t *testing.T) {
 		Reap:    []config.ReapRule{{Type: "rsa"}},
 		Replace: []config.ReplaceRule{{Old: []string{fp(f.oldRSA)}, New: []string{f.strongRSA}}},
 	}
-	if err := cfg.Validate(); err == nil {
-		t.Fatal("expected validation error")
+	reg, _ := registry.Build(context.Background(), cfg, registry.BuildOptions{})
+	if _, err := plan.Compile(cfg, reg); err == nil || !strings.Contains(err.Error(), "would itself be reaped") {
+		t.Fatalf("expected compile error, got %v", err)
 	}
 }
