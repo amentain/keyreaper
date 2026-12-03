@@ -27,7 +27,7 @@ and FreeBSD are both supported.
 ## Workflow
 
 ```sh
-cp keyreaper.example.yaml keyreaper.yaml      # edit
+cp keyreaper.example.yaml ~/.config/keyreaper/config.yml   # edit
 keyreaper scan                                # key map: fingerprint -> name, hosts, users, status
 keyreaper whois SHA256:abc...                 # or a registry name, or a .pub file
 keyreaper plan                                # per-host diff, nothing is written
@@ -35,12 +35,43 @@ keyreaper apply                               # asks you to type "reap"; -yes to
 keyreaper rollback lb-01                      # undo the last apply on a host
 ```
 
+The config is `-c FILE`, else `$KEYREAPER_CONFIG`, else `./keyreaper.yaml` if
+it exists, else `~/.config/keyreaper/config.yml` (`$XDG_CONFIG_HOME` is
+honoured).
+
 Common flags: `-c FILE`, `-limit 'web-*,lb-*'`, `-j 16`, `-offline` (skip
 GitHub/GitLab), `-local` (run against this machine, for testing).
 
 `scan` keeps a snapshot in `~/.local/state/keyreaper/last-scan.json`
 (`$XDG_STATE_HOME` and `$KEYREAPER_STATE` are honoured); `scan -json` prints
 the full map for your own tooling.
+
+## Your own key: `sow`
+
+```sh
+keyreaper sow -n                              # what would happen
+keyreaper sow                                 # ~/.ssh/id_rsa or id_dsa found -> new ~/.ssh/id_ed25519
+keyreaper sow -t ed25519-sk                   # ...or a FIDO key (YubiKey) instead
+keyreaper plan && keyreaper apply
+```
+
+`sow` looks for the default legacy keys `~/.ssh/id_rsa` and `~/.ssh/id_dsa`
+(the `.pub`, or `ssh-keygen -y` if only the private key is there). If there is
+one, it runs `ssh-keygen` for the new key (it asks for a passphrase; an
+existing `id_ed25519` is reused, never overwritten) and edits the config,
+keeping its comments:
+
+* the old keys go to `registry.keys` as `id_rsa@<hostname>`;
+* a `replace` rule `sow@<hostname>` swaps them for the new key, keeping
+  `from=`/`command=` options;
+* `inventory.verify_identity` is pointed at the new key when keyreaper logs
+  in with the old one (or with ssh defaults), so the lockout guard and login
+  test check the key that will remain.
+
+The result must load and compile before it replaces the config; the previous
+file is kept as `config.yml.bak`. Running `sow` again changes nothing. The old
+key files stay where they are: you need them until `apply` has been
+everywhere.
 
 ## Rules
 
