@@ -1,4 +1,5 @@
-// Package config loads and validates keyreaper.yaml.
+// Package config loads, validates and edits the keyreaper config
+// (~/.config/keyreaper/config.yml by default).
 package config
 
 import (

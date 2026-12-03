@@ -13,20 +13,35 @@ Built for the 2026 RSA mess: get `ssh-rsa` (and `ssh-dss`) out of every
 ## Build
 
 ```sh
-go mod tidy                                   # fetches gopkg.in/yaml.v3
 go build -o keyreaper ./cmd/keyreaper
 
-# dependency-free build (config must then be JSON):
+# dependency-free build (config must then be JSON, and `sow` is unavailable):
 go build -tags noyaml -o keyreaper ./cmd/keyreaper
 ```
 
-The binary only needs the system `ssh` on the operator's machine. Remote
-hosts need nothing but POSIX `sh`, `awk`, `sed`, `stat`, `cp`, `mv` — Linux
-and FreeBSD are both supported.
+On the operator's machine keyreaper needs the system `ssh` (and `ssh-keygen`
+for `sow`). Remote hosts need nothing but POSIX `sh`, `awk`, `sed`, `stat`,
+`cp`, `mv` — Linux and FreeBSD are both supported.
+
+## Quick start: rotate your own `id_rsa`
+
+```sh
+keyreaper sow                                 # ~/.ssh/id_rsa -> new ~/.ssh/id_ed25519 + config
+$EDITOR ~/.config/keyreaper/config.yml        # check inventory: which hosts to visit
+keyreaper scan                                # where your old key (and every other key) lives
+keyreaper plan                                # per-host diff, nothing is written
+keyreaper apply                               # swap it everywhere; type "reap" to confirm
+```
+
+Details in [`sow`](#your-own-key-sow) below.
 
 ## Workflow
 
+For fleet-wide rules (reap all RSA, people who left, …) start from the
+example config:
+
 ```sh
+mkdir -p ~/.config/keyreaper
 cp keyreaper.example.yaml ~/.config/keyreaper/config.yml   # edit
 keyreaper scan                                # key map: fingerprint -> name, hosts, users, status
 keyreaper whois SHA256:abc...                 # or a registry name, or a .pub file
@@ -35,16 +50,19 @@ keyreaper apply                               # asks you to type "reap"; -yes to
 keyreaper rollback lb-01                      # undo the last apply on a host
 ```
 
-The config is `-c FILE`, else `$KEYREAPER_CONFIG`, else `./keyreaper.yaml` if
-it exists, else `~/.config/keyreaper/config.yml` (`$XDG_CONFIG_HOME` is
-honoured).
-
 Common flags: `-c FILE`, `-limit 'web-*,lb-*'`, `-j 16`, `-offline` (skip
 GitHub/GitLab), `-local` (run against this machine, for testing).
+`scan -json` prints the full key map for your own tooling.
 
-`scan` keeps a snapshot in `~/.local/state/keyreaper/last-scan.json`
-(`$XDG_STATE_HOME` and `$KEYREAPER_STATE` are honoured); `scan -json` prints
-the full map for your own tooling.
+## Files
+
+| What | Where |
+| --- | --- |
+| config | `-c FILE`, else `$KEYREAPER_CONFIG`, else `./keyreaper.yaml` if it exists, else `~/.config/keyreaper/config.yml` (`$XDG_CONFIG_HOME` honoured) |
+| config backup from `sow` | `config.yml.bak` next to the config |
+| last scan | `~/.local/state/keyreaper/last-scan.json` (`$XDG_STATE_HOME`, `$KEYREAPER_STATE` honoured) |
+| apply journals (for `rollback`) | `~/.local/state/keyreaper/journal/<host>/<timestamp>.json` |
+| backups on the hosts | `authorized_keys.keyreaper.<UTC timestamp>` next to each changed file |
 
 ## Your own key: `sow`
 
@@ -66,12 +84,21 @@ keeping its comments:
   `from=`/`command=` options;
 * `inventory.verify_identity` is pointed at the new key when keyreaper logs
   in with the old one (or with ssh defaults), so the lockout guard and login
-  test check the key that will remain.
+  test check the key that will remain. If you log in with some other key
+  (say a deploy key), it is left alone and `sow` tells you so.
+
+Only hosts and users where the old key is authorized get the new one —
+`replace` swaps in place, it does not spread keys around.
 
 The result must load and compile before it replaces the config; the previous
-file is kept as `config.yml.bak`. Running `sow` again changes nothing. The old
-key files stay where they are: you need them until `apply` has been
-everywhere.
+file is kept as `config.yml.bak`. Running `sow` again changes nothing, so it
+is safe to rerun after adding hosts. The old key files stay where they are:
+you need them until `apply` has been everywhere. After that, remove them from
+`~/.ssh`, from the agent (`ssh-add -d ~/.ssh/id_rsa`) and from any
+`IdentityFile` lines in `~/.ssh/config`.
+
+Flags: `-n` dry run, `-t ed25519|ed25519-sk|ecdsa-sk`, `-C COMMENT`,
+`-c FILE`, `-ssh-dir DIR`.
 
 ## Rules
 
@@ -102,7 +129,8 @@ everywhere.
    `type` rule is reported, not removed; reap it by fingerprint if you mean it.
 3. **Lockout guard.** If a change would remove `verify_identity` from the
    login user's keys, the host is blocked. When you are replacing the key you
-   log in with, point `verify_identity` at the new key.
+   log in with, point `verify_identity` at the new key (`sow` does this for
+   you).
 4. **Atomic writes with backup.** Each file is checked against the hash read
    during the scan (refuses if it changed meanwhile), backed up as
    `authorized_keys.keyreaper.<UTC timestamp>`, written to a temp file with the
