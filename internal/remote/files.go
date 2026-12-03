@@ -38,22 +38,31 @@ func (f File) Hash() string {
 }
 
 type HostData struct {
+	Platform  string `json:"platform"` // POSIX or RouterOS
 	OS        string `json:"os"`
 	LoginUser string `json:"login_user"`
 	AKF       string `json:"authorized_keys_file"`
 	AKFSource string `json:"authorized_keys_file_source"`
 	AKC       string `json:"authorized_keys_command,omitempty"`
 	Files     []File `json:"files"`
+	// RouterOS keeps keys in its configuration, not in files.
+	ROSKeys []ROSKey `json:"routeros_keys,omitempty"`
 }
 
 const fetchScript = `set -u
 N=__N__
-SSHD=$(command -v sshd 2>/dev/null || echo /usr/sbin/sshd)
+SSHD=${KR_SSHD:-$(command -v sshd 2>/dev/null || echo /usr/sbin/sshd)}
 T=$("$SSHD" -T </dev/null 2>/dev/null || true)
 AKF=$(printf '%s\n' "$T" | awk '$1=="authorizedkeysfile"{$1="";sub(/^ /,"");print}')
 AKC=$(printf '%s\n' "$T" | awk '$1=="authorizedkeyscommand"{print $2}')
 SRC="sshd -T"
-if [ -z "$AKF" ]; then AKF=".ssh/authorized_keys .ssh/authorized_keys2"; SRC=default; fi
+if [ -z "$AKF" ]; then
+  if [ ! -x "$SSHD" ] && command -v dropbear >/dev/null 2>&1; then
+    AKF=".ssh/authorized_keys"; SRC=dropbear
+  else
+    AKF=".ssh/authorized_keys .ssh/authorized_keys2"; SRC=default
+  fi
+fi
 [ "$AKC" = none ] && AKC=
 echo "@@$N META os $(uname -s)"
 echo "@@$N META login ${SUDO_USER:-$(id -un)}"
@@ -64,6 +73,15 @@ if stat -c %u / >/dev/null 2>&1; then BSD=0; else BSD=1; fi
 st() { if [ $BSD = 1 ]; then stat -f '%u:%g:%Lp:%Sf' "$1"; else stat -c '%u:%g:%a:-' "$1"; fi; }
 set -f
 SEEN=" "
+# OpenWrt's dropbear reads root's keys from /etc/dropbear.
+DB=${KR_DROPBEAR:-/etc/dropbear}/authorized_keys
+if [ $SRC = dropbear ] && [ -f "$DB" ] && [ -r "$DB" ]; then
+  SEEN=" $DB "
+  echo "@@$N FILE root $(st "$DB") $DB"
+  cat "$DB"
+  echo
+  echo "@@$N END"
+fi
 pw() { if [ -n "${KR_PASSWD:-}" ]; then cat "$KR_PASSWD"; else getent passwd 2>/dev/null || cat /etc/passwd; fi; }
 pw | while IFS=: read -r u _ uid _ _ h _; do
   [ -n "$h" ] && [ -d "$h" ] || continue
@@ -82,18 +100,30 @@ pw | while IFS=: read -r u _ uid _ _ h _; do
 done
 `
 
-// Fetch discovers every authorized_keys file on the host and reads it.
-func Fetch(ctx context.Context, r Runner) (*HostData, error) {
+// Fetch reads every authorized key on the host. platform is POSIX,
+// RouterOS, or "" to find out: the POSIX script goes first, and a host
+// where it gets nowhere is asked whether it is RouterOS.
+func Fetch(ctx context.Context, r Runner, platform string) (*HostData, error) {
+	if platform == RouterOS {
+		return FetchRouterOS(ctx, r)
+	}
 	n := nonce()
 	out, err := r.Run(ctx, strings.ReplaceAll(fetchScript, "__N__", n))
-	if err != nil {
-		return nil, err
+	var hd *HostData
+	if err == nil {
+		hd, err = parseFetch(out, n)
 	}
-	return parseFetch(out, n)
+	if err == nil && hd.OS == "" {
+		err = fmt.Errorf("no sensible answer from the host (not a POSIX shell?): %.200q", out)
+	}
+	if err != nil && platform == "" && IsRouterOS(ctx, r) {
+		return FetchRouterOS(ctx, r)
+	}
+	return hd, err
 }
 
 func parseFetch(out []byte, n string) (*HostData, error) {
-	hd := &HostData{}
+	hd := &HostData{Platform: POSIX}
 	meta := []byte("@@" + n + " META ")
 	file := []byte("@@" + n + " FILE ")
 	end := []byte("\n@@" + n + " END\n")

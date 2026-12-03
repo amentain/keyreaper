@@ -31,7 +31,9 @@ type KeyRecord struct {
 	FP      string   `json:"fingerprint"`
 	MD5     string   `json:"md5"`
 	Label   string   `json:"type"`
-	Key     string   `json:"key"` // "<type> <base64>"
+	Key     string   `json:"key"`                 // "<type> <base64>"; "" if only the fingerprint is known
+	Wire    string   `json:"wire_type,omitempty"` // with Key == "": ssh-rsa, ssh-ed25519, ...
+	Bits    int      `json:"bits,omitempty"`      // with Key == ""
 	Comment string   `json:"comment,omitempty"`
 	Options []string `json:"options,omitempty"`
 }
@@ -67,9 +69,21 @@ func LoadSnapshot() (*Snapshot, error) {
 
 // Journal records what apply changed on one host, for rollback.
 type Journal struct {
-	Host  string         `json:"host"`
-	Time  string         `json:"time"`
-	Files []JournalEntry `json:"files"`
+	Host     string         `json:"host"`
+	Time     string         `json:"time"`
+	Platform string         `json:"platform,omitempty"` // "" or posix: Files; routeros: Added/Removed
+	Files    []JournalEntry `json:"files"`
+	Added    []KeyEntry     `json:"added,omitempty"`
+	Removed  []KeyEntry     `json:"removed,omitempty"`
+}
+
+// KeyEntry is a key added to or removed from a RouterOS user.
+type KeyEntry struct {
+	ID    string `json:"id"`
+	User  string `json:"user"`
+	FP    string `json:"fingerprint,omitempty"`
+	Label string `json:"type,omitempty"`
+	Line  string `json:"key,omitempty"` // "" if the key itself is unknown: cannot be put back
 }
 
 type JournalEntry struct {

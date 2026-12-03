@@ -40,7 +40,7 @@ ghost:x:1006:1006::%[1]s/home/ghost:/bin/sh
 
 func TestFetch(t *testing.T) {
 	r, root := setup(t)
-	hd, err := remote.Fetch(context.Background(), r)
+	hd, err := remote.Fetch(context.Background(), r, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestFetch(t *testing.T) {
 func TestWriteBackupRestore(t *testing.T) {
 	r, root := setup(t)
 	ctx := context.Background()
-	hd, _ := remote.Fetch(ctx, r)
+	hd, _ := remote.Fetch(ctx, r, "")
 	var bob remote.File
 	for _, f := range hd.Files {
 		if f.User == "bob" {
@@ -101,7 +101,7 @@ func TestWriteBackupRestore(t *testing.T) {
 		t.Fatalf("restored %q", data)
 	}
 	// Writing an empty file (everything reaped) works too.
-	hd, _ = remote.Fetch(ctx, r)
+	hd, _ = remote.Fetch(ctx, r, "")
 	for _, f := range hd.Files {
 		if f.User == "alice" {
 			if _, err := remote.WriteFile(ctx, r, f, "", "20261203T000002Z"); err != nil {

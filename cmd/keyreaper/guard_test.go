@@ -28,15 +28,15 @@ func TestLockoutGuard(t *testing.T) {
 	}
 
 	a := &app{verifFP: fp(oldK)} // logging in with the key we are about to reap
-	if blocked, _ := a.lockoutGuard(hd, files(oldK+"\n"), nil); !strings.Contains(blocked, "lock keyreaper out") {
+	if blocked, _ := a.lockoutGuard(hd, files(oldK+"\n"), nil, nil); !strings.Contains(blocked, "lock keyreaper out") {
 		t.Fatalf("must block, got %q", blocked)
 	}
 	a = &app{verifFP: fp(newK)} // verify with the new key, which stays
-	if blocked, _ := a.lockoutGuard(hd, files(oldK+"\n"+newK+"\n"), nil); blocked != "" {
+	if blocked, _ := a.lockoutGuard(hd, files(oldK+"\n"+newK+"\n"), nil, nil); blocked != "" {
 		t.Fatalf("must pass, got %q", blocked)
 	}
 	// Key lives in another user's file only: cannot judge, warn and rely on the login test.
-	if blocked, notes := a.lockoutGuard(hd, []filePlan{{file: remote.File{User: "bob"}, plan: rules.File(newK + "\n")}}, nil); blocked != "" || len(notes) != 1 {
+	if blocked, notes := a.lockoutGuard(hd, []filePlan{{file: remote.File{User: "bob"}, plan: rules.File(newK + "\n")}}, nil, nil); blocked != "" || len(notes) != 1 {
 		t.Fatalf("%q %v", blocked, notes)
 	}
 }

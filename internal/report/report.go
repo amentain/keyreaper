@@ -38,7 +38,10 @@ func Aggregate(snap *state.Snapshot, rules *plan.Rules, reg *registry.Registry) 
 	for _, kr := range snap.Keys {
 		k, err := sshkey.ParseAuthorizedKey(kr.Key)
 		if err != nil {
-			continue
+			if kr.Key != "" || kr.FP == "" {
+				continue
+			}
+			k = sshkey.FromFingerprint(kr.Wire, kr.Bits, kr.FP, kr.Comment) // RouterOS
 		}
 		l := sshkey.Line{Key: k, Options: strings.Join(kr.Options, ",")}
 		act, detail := rules.Classify(l)

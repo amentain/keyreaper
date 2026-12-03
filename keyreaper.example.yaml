@@ -11,6 +11,7 @@ inventory:
   sudo: false                        # true = run remote scripts via "sudo -n" (non-root logins)
   parallel: 8
   ssh_options: []                    # extra "-o" options, e.g. ["ProxyJump=bastion"]
+  routeros: []                       # MikroTik hosts (globs), e.g. ["mt-*"]; others are detected
 
 registry:                            # fingerprint -> human name
   keys:

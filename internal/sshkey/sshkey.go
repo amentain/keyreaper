@@ -21,7 +21,27 @@ type Key struct {
 	Blob    []byte // raw wire-format blob
 	Bits    int    // key size in bits, 0 if unknown
 	Comment string
+	fp      string // SHA256 fingerprint of a key known only by it (no Blob)
 }
+
+// FromFingerprint describes a key seen only through its fingerprint, type
+// and size, as on devices that do not hand out the key itself (RouterOS).
+// fp may be "" when the device does not report one either. Such a key has
+// no MD5 fingerprint and Marshal returns "".
+func FromFingerprint(typ string, bits int, fp, comment string) *Key {
+	if f, ok := NormalizeFingerprint(fp); ok {
+		fp = f
+	} else if f, ok := NormalizeFingerprint("SHA256:" + fp); ok {
+		fp = f
+	} else {
+		fp = ""
+	}
+	return &Key{Type: typ, Bits: bits, Comment: comment, fp: fp}
+}
+
+// Known reports whether the key can be identified: it has a blob or a
+// fingerprint.
+func (k *Key) Known() bool { return k.Blob != nil || k.fp != "" }
 
 // ParsePublicKey parses the "<type> <base64>" pair of a public key.
 // The type embedded in the blob must match typ.
@@ -147,12 +167,18 @@ func (k *Key) Label() string {
 
 // SHA256 returns the OpenSSH SHA256 fingerprint ("SHA256:...").
 func (k *Key) SHA256() string {
+	if k.Blob == nil {
+		return k.fp
+	}
 	sum := sha256.Sum256(k.Blob)
 	return "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])
 }
 
 // MD5 returns the legacy MD5 fingerprint ("MD5:aa:bb:...").
 func (k *Key) MD5() string {
+	if k.Blob == nil {
+		return ""
+	}
 	sum := md5.Sum(k.Blob)
 	parts := make([]string, len(sum))
 	for i, b := range sum {
@@ -163,6 +189,9 @@ func (k *Key) MD5() string {
 
 // Marshal returns "<type> <base64>".
 func (k *Key) Marshal() string {
+	if k.Blob == nil {
+		return ""
+	}
 	return k.Type + " " + base64.StdEncoding.EncodeToString(k.Blob)
 }
 
