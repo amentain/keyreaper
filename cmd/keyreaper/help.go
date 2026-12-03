@@ -28,6 +28,10 @@ STATUS is what plan/apply would do with it under the current rules:
 Problems per host follow the table: unreachable hosts (✗), unparseable
 lines, AuthorizedKeysCommand in use, immutable files (!).
 
+Linux, FreeBSD and dropbear (OpenWrt) hosts are read with a POSIX sh
+script. MikroTik RouterOS is recognised by itself (or listed in
+inventory.routeros) and its /user ssh-keys are read instead of files.
+
 Nothing is changed on the hosts. The result is saved to
 ~/.local/state/keyreaper/last-scan.json for whois.
 
@@ -75,6 +79,11 @@ Compute the same plan as "keyreaper plan", print it, ask you to type
      (and "sudo -n true" with inventory.sudo). If that fails, every file
      on the host is restored through the connection still open.
 
+On MikroTik RouterOS there are no files to back up, so the order is:
+add the new keys, login test, remove the old keys, login test again. A
+failed test removes what was added and puts back what was removed (keys
+whose text keyreaper knows from the registry).
+
 Blocked and unreachable hosts are skipped. Hosts with nothing to change
 are not touched.
 
@@ -88,7 +97,8 @@ rolled back, blocked or unreachable).`,
 	"rollback": `Usage: keyreaper rollback [flags] <host>
 
 Restore the files changed by an apply on <host> from the backups that
-apply left there, newest change first. <host> is the name as shown by
+apply left there, newest change first. On RouterOS: remove the keys apply
+added and put back the ones it removed. <host> is the name as shown by
 scan/plan/apply. By default the latest apply is undone; --ts picks an
 earlier one (the journal file names in
 ~/.local/state/keyreaper/journal/<host>/ are the timestamps).

@@ -29,7 +29,10 @@ type Inventory struct {
 	// Set it to your *new* key when you are replacing the key you log in with.
 	VerifyIdentity string `yaml:"verify_identity" json:"verify_identity"`
 	// Run remote scripts through "sudo -n" (for non-root logins).
-	Sudo       bool     `yaml:"sudo" json:"sudo"`
+	Sudo bool `yaml:"sudo" json:"sudo"`
+	// Hosts (globs) known to be MikroTik RouterOS. Others are detected:
+	// this only saves a round trip.
+	RouterOS   []string `yaml:"routeros" json:"routeros"`
 	Parallel   int      `yaml:"parallel" json:"parallel"`
 	SSHOptions []string `yaml:"ssh_options" json:"ssh_options"`
 }

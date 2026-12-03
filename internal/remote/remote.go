@@ -34,6 +34,8 @@ type SSH struct {
 	Sudo           bool
 	ExtraOpts      []string
 	ControlDir     string
+	// RouterOS is set once the host turns out to be MikroTik: no sh, no sudo.
+	RouterOS bool
 }
 
 func (s *SSH) Name() string { return s.Dest }
@@ -78,6 +80,14 @@ func (s *SSH) VerifyFresh(ctx context.Context) error {
 		args = append(args, "-o", "IdentitiesOnly=yes", "-i", s.VerifyIdentity)
 	}
 	args = append(args, s.Dest)
+	if s.RouterOS {
+		m := "KR_OK_" + nonce()
+		out, err := run(ctx, "ssh", append(args, `:put "`+m+`"`), "")
+		if err == nil && !strings.Contains(string(out), m) {
+			err = fmt.Errorf("unexpected answer %.100q", out)
+		}
+		return err
+	}
 	if s.Sudo {
 		args = append(args, "sudo", "-n", "true")
 	} else {

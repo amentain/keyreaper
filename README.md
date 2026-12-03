@@ -20,8 +20,7 @@ go build -tags noyaml -o keyreaper ./cmd/keyreaper
 ```
 
 On the operator's machine keyreaper needs the system `ssh` (and `ssh-keygen`
-for `sow`). Remote hosts need nothing but POSIX `sh`, `awk`, `sed`, `stat`,
-`cp`, `mv` — Linux and FreeBSD are both supported.
+for `sow`). Hosts need nothing installed; see [Targets](#targets).
 
 ## Quick start: rotate your own `id_rsa`
 
@@ -145,15 +144,60 @@ Flags: `-n` dry run, `-t ed25519|ed25519-sk|ecdsa-sk`, `-C COMMENT`,
    the still-open session.
 6. **FreeBSD `schg`/`uchg`** files block the host; keyreaper never clears
    flags.
+7. **RouterOS** has no files: add first, log in, then remove (see
+   [Targets](#targets)).
 
 Scripts are piped to `sh -s`, so a csh/tcsh login shell (old FreeBSD root)
 never parses them.
+
+## Targets
+
+keyreaper finds out what each host is; nothing to configure.
+
+| Target | How |
+| --- | --- |
+| Linux (glibc, busybox) | POSIX `sh` script: `sshd -T` for `AuthorizedKeysFile`, `getent passwd` (or `/etc/passwd`), GNU or busybox `stat`, `sha256sum`. SELinux contexts restored with `restorecon`. |
+| FreeBSD (and macOS) | same script: BSD `stat -f`, `sha256 -q` / `shasum`. csh/tcsh login shells never parse it (piped to `sh -s`). `schg`/`uchg` files block the host. |
+| OpenWrt / dropbear | no OpenSSH `sshd`, but `dropbear` found: `~/.ssh/authorized_keys` of every user plus root's `/etc/dropbear/authorized_keys`. |
+| MikroTik RouterOS | no shell and no files: keys live in `/user ssh-keys`. Detected when the `sh` script gets nowhere and RouterOS answers `:put`. List such hosts in `inventory.routeros` (globs) to skip the detour. |
+
+RouterOS is different enough to know about:
+
+* **What the device shows.** Recent RouterOS 7 (checked on 7.25.2) prints
+  the key itself (`key=`, without its comment, which is in `info=`), its
+  SHA256 fingerprint and its own warnings (`about=`, e.g. "key uses insecure
+  RSA public exponent!", shown in `scan`/`plan` notes). Older 7.x may show
+  only the fingerprint; rules match by fingerprint, so that is enough.
+  RouterOS 6 reports neither: its keys show up in `plan` notes, and
+  keyreaper refuses to remove one it cannot identify. Remove those by hand,
+  or upgrade.
+* **Key types.** New keys go in with `/user ssh-keys add key=` and, on older
+  versions, by importing a file. ed25519 needs RouterOS 7 (a recent one;
+  6.x is RSA/DSA only). If the device refuses the key, the host fails before
+  anything is removed.
+* **Apply order.** With no file to back up, the order does the safety work:
+  add the new keys, log in with `verify_identity` on a fresh connection, and
+  only then remove the old keys, then log in again. If either login fails,
+  keyreaper removes what it added and puts back what it removed. It can put
+  back only keys whose text it knows: from the device itself, or else from
+  the registry (`registry.keys` with `key:`, `local`, GitHub/GitLab; `sow`
+  registers your old key that way).
+* **Passwords.** RouterOS refuses password login for a user who has keys.
+  `plan` warns when a user would be left with no keys, which turns password
+  login back on.
+* `rollback <host>` does the same undo from the journal.
+* Commands go as the ssh command line on connections of their own (RouterOS
+  does not read stdin scripts); `sudo` is ignored there.
 
 ## Not yet
 
 * Host keys (`/etc/ssh/ssh_host_rsa_key`) and `known_hosts` rotation
   (OpenSSH's `UpdateHostKeys` can do the client side).
 * Linux `chattr +i` is detected only when the write fails (then rolled back).
+* `doas` instead of `sudo` for non-root logins (FreeBSD/OpenBSD).
+* RouterOS: reading keys, the `add key=` syntax and error messages are
+  checked against a real 7.25.2; a full add/remove cycle only against a
+  simulated device.
 * Post-quantum *signature* keys: OpenSSH has PQ key exchange
   (`mlkem768x25519-sha256`) but no PQ user keys yet; `ssh-ed25519` is the
   target for now. Unknown future key types are already parsed generically.

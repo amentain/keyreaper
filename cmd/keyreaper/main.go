@@ -65,6 +65,7 @@ type app struct {
 	verifFP string
 	mu      sync.Mutex
 	runners []remote.Runner
+	dial    func(host string) remote.Runner // tests: replaces ssh
 }
 
 func main() {
@@ -246,7 +247,9 @@ func newApp(ctx context.Context, c *common, needVerify bool) (*app, error) {
 
 func (a *app) runner(host string) remote.Runner {
 	var r remote.Runner
-	if a.local {
+	if a.dial != nil {
+		r = a.dial(host)
+	} else if a.local {
 		r = remote.Local{}
 	} else {
 		inv := a.cfg.Inventory
@@ -295,13 +298,44 @@ type fetched struct {
 func (a *app) fetchAll(ctx context.Context) []fetched {
 	return each(a, func(_ int, h string) fetched {
 		r := a.runner(h)
-		d, err := remote.Fetch(ctx, r)
+		d, err := remote.Fetch(ctx, r, a.platform(h))
 		return fetched{host: h, r: r, data: d, err: err}
 	})
 }
 
+// platform is what the config says the host is; "" means find out.
+func (a *app) platform(host string) string {
+	if a.local {
+		return remote.POSIX
+	}
+	if ros := a.cfg.Inventory.RouterOS; len(ros) > 0 && len(inventory.Filter([]string{host}, ros)) > 0 {
+		return remote.RouterOS
+	}
+	return ""
+}
+
 func hostNotes(d *remote.HostData) []string {
 	var n []string
+	if d.AKFSource == "dropbear" {
+		n = append(n, "dropbear, not OpenSSH: read ~/.ssh/authorized_keys and /etc/dropbear/authorized_keys")
+	}
+	if d.Platform == remote.RouterOS {
+		blind := 0
+		for _, k := range d.ROSKeys {
+			if !k.Key().Known() {
+				blind++
+			}
+		}
+		for _, k := range d.ROSKeys {
+			if k.About != "" {
+				n = append(n, fmt.Sprintf("%s's %s key %s: RouterOS says %q", k.User, k.Key().Label(), k.Key().SHA256(), k.About))
+			}
+		}
+		if blind > 0 {
+			n = append(n, fmt.Sprintf("%s does not report key fingerprints: %d keys cannot be identified "+
+				"(only type rules see them, and keyreaper will not remove them); RouterOS 7 does", d.OS, blind))
+		}
+	}
 	if d.AKC != "" {
 		n = append(n, "AuthorizedKeysCommand "+d.AKC+" is set: more keys may be accepted than the files show")
 	}
@@ -356,6 +390,17 @@ func cmdScan(ctx context.Context, args []string) error {
 				})
 			}
 		}
+		for i, k := range f.data.ROSKeys {
+			pk := k.Key()
+			if !pk.Known() {
+				continue // reported in the host notes
+			}
+			snap.Keys = append(snap.Keys, state.KeyRecord{
+				Host: f.host, User: k.User, Path: remote.ROSKeysPath, Line: i + 1,
+				FP: pk.SHA256(), MD5: pk.MD5(), Label: pk.Label(), Key: pk.Marshal(),
+				Wire: pk.Type, Bits: pk.Bits, Comment: k.Owner,
+			})
+		}
 		snap.Hosts = append(snap.Hosts, hr)
 	}
 	p, err := state.SaveSnapshot(snap)
@@ -393,14 +438,36 @@ type filePlan struct {
 	plan plan.FilePlan
 }
 
+// rosPlan is the plan for one RouterOS user's /user ssh-keys.
+type rosPlan struct {
+	user string
+	keys []remote.ROSKey
+	plan plan.SetPlan
+}
+
 type hostPlan struct {
 	fetched
 	files   []filePlan // only files that change
+	ros     []rosPlan  // only RouterOS users whose keys change
 	notes   []string
 	blocked string
 }
 
-func (h hostPlan) changes() bool { return len(h.files) > 0 }
+func (h hostPlan) changes() bool { return len(h.files)+len(h.ros) > 0 }
+
+// stores is the number of files and RouterOS key sets that change.
+func (h hostPlan) stores() int { return len(h.files) + len(h.ros) }
+
+func (h hostPlan) allChanges() []plan.Change {
+	var c []plan.Change
+	for _, f := range h.files {
+		c = append(c, f.plan.Changes...)
+	}
+	for _, r := range h.ros {
+		c = append(c, r.plan.Changes...)
+	}
+	return c
+}
 
 func (a *app) planHost(f fetched) hostPlan {
 	hp := hostPlan{fetched: f}
@@ -423,15 +490,53 @@ func (a *app) planHost(f fetched) hostPlan {
 			}
 		}
 	}
+	allROS := a.planROS(&hp)
 	if hp.blocked == "" && hp.changes() {
-		hp.blocked, hp.notes = a.lockoutGuard(f.data, all, hp.notes)
+		hp.blocked, hp.notes = a.lockoutGuard(f.data, all, allROS, hp.notes)
 	}
 	return hp
 }
 
+// planROS plans every RouterOS user's keys, fills hp.ros with those that
+// change and returns all of them (for the lockout guard).
+func (a *app) planROS(hp *hostPlan) []rosPlan {
+	var users []string
+	byUser := map[string][]remote.ROSKey{}
+	for _, k := range hp.data.ROSKeys {
+		if _, ok := byUser[k.User]; !ok {
+			users = append(users, k.User)
+		}
+		byUser[k.User] = append(byUser[k.User], k)
+	}
+	var all []rosPlan
+	for _, u := range users {
+		rp := rosPlan{user: u, keys: byUser[u]}
+		pks := make([]*sshkey.Key, len(rp.keys))
+		for i, k := range rp.keys {
+			pks[i] = k.Key()
+		}
+		rp.plan = a.rules.Set(pks)
+		all = append(all, rp)
+		if !rp.plan.Changed() {
+			continue
+		}
+		hp.ros = append(hp.ros, rp)
+		for _, i := range rp.plan.Remove {
+			if !pks[i].Known() && hp.blocked == "" {
+				hp.blocked = fmt.Sprintf("a type rule matches %s's %s key, but %s does not tell which key it is, "+
+					"so it could not be put back; remove it by hand or upgrade to RouterOS 7", u, pks[i].Label(), hp.data.OS)
+			}
+		}
+		if len(rp.plan.Remove) == len(rp.keys) && len(rp.plan.Add) == 0 {
+			hp.notes = append(hp.notes, fmt.Sprintf("%s keeps no keys: RouterOS then accepts %s's password again", u, u))
+		}
+	}
+	return all
+}
+
 // lockoutGuard refuses changes that remove the key keyreaper itself will
 // need to log in with afterwards.
-func (a *app) lockoutGuard(d *remote.HostData, files []filePlan, notes []string) (string, []string) {
+func (a *app) lockoutGuard(d *remote.HostData, files []filePlan, ros []rosPlan, notes []string) (string, []string) {
 	if a.local {
 		return "", notes
 	}
@@ -445,6 +550,18 @@ func (a *app) lockoutGuard(d *remote.HostData, files []filePlan, notes []string)
 		}
 		before = before || f.plan.OldContainsFP(a.verifFP)
 		after = after || f.plan.ContainsFP(a.verifFP)
+	}
+	for _, r := range ros {
+		if r.user != d.LoginUser {
+			continue
+		}
+		for i, k := range r.keys {
+			if k.Key().SHA256() == a.verifFP {
+				before = true
+				after = after || !slices.Contains(r.plan.Remove, i)
+			}
+		}
+		after = after || slices.Contains(r.plan.AddFPs, a.verifFP)
 	}
 	switch {
 	case before && !after:
@@ -466,12 +583,22 @@ func printPlan(hp hostPlan) {
 		return
 	}
 	fmt.Printf("== %s (%s, login %s)\n", hp.host, hp.data.OS, hp.data.LoginUser)
-	for _, f := range hp.files {
-		fmt.Printf("  %s [%s]\n", f.file.Path, f.file.User)
-		for _, c := range f.plan.Changes {
+	printChanges := func(where, user string, changes []plan.Change) {
+		fmt.Printf("  %s [%s]\n", where, user)
+		for _, c := range changes {
 			mark := map[plan.Action]string{plan.Replace: "-", plan.Add: "+", plan.Reap: "✗", plan.Protected: "!"}[c.Action]
-			fmt.Printf("    %s %-12s %s  %-20s %s\n", mark, c.Label, c.FP, c.Name, c.Detail)
+			fp := c.FP
+			if fp == "" {
+				fp = "(fingerprint unknown)"
+			}
+			fmt.Printf("    %s %-12s %s  %-20s %s\n", mark, c.Label, fp, c.Name, c.Detail)
 		}
+	}
+	for _, f := range hp.files {
+		printChanges(f.file.Path, f.file.User, f.plan.Changes)
+	}
+	for _, r := range hp.ros {
+		printChanges(remote.ROSKeysPath, r.user, r.plan.Changes)
 	}
 	for _, n := range hp.notes {
 		fmt.Printf("  ! %s\n", n)
@@ -514,15 +641,13 @@ func cmdPlanApply(ctx context.Context, args []string, apply bool) (int, error) {
 			nBlocked++
 		case hp.changes():
 			nHosts++
-			nFiles += len(hp.files)
-			for _, fp := range hp.files {
-				for _, ch := range fp.plan.Changes {
-					switch ch.Action {
-					case plan.Reap, plan.Replace:
-						nRemoved++
-					case plan.Add:
-						nAdded++
-					}
+			nFiles += hp.stores()
+			for _, ch := range hp.allChanges() {
+				switch ch.Action {
+				case plan.Reap, plan.Replace:
+					nRemoved++
+				case plan.Add:
+					nAdded++
 				}
 			}
 		}
@@ -573,6 +698,9 @@ func cmdPlanApply(ctx context.Context, args []string, apply bool) (int, error) {
 }
 
 func (a *app) applyHost(ctx context.Context, hp hostPlan, ts string) string {
+	if hp.data.Platform == remote.RouterOS {
+		return a.applyROS(ctx, hp, ts)
+	}
 	j := &state.Journal{Host: hp.host, Time: ts}
 	undo := func() string {
 		var errs []string
@@ -631,6 +759,24 @@ func cmdRollback(ctx context.Context, args []string) error {
 	}
 	defer a.close()
 	r := a.runner(host)
+	if j.Platform == remote.RouterOS {
+		if s, ok := r.(*remote.SSH); ok {
+			s.RouterOS = true
+		}
+		errs := rosUndo(ctx, r, j)
+		for _, e := range j.Removed {
+			if e.Line != "" {
+				fmt.Printf("put back %s's %s %s\n", e.User, e.Label, e.FP)
+			}
+		}
+		for _, e := range j.Added {
+			fmt.Printf("removed %s's %s %s\n", e.User, e.Label, e.FP)
+		}
+		if len(errs) > 0 {
+			return errors.New(strings.Join(errs, "; "))
+		}
+		return nil
+	}
 	for i := len(j.Files) - 1; i >= 0; i-- {
 		e := j.Files[i]
 		if err := remote.Restore(ctx, r, e.Path, e.Backup); err != nil {
