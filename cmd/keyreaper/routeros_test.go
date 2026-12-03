@@ -68,8 +68,21 @@ func (f *rosFixture) lines(user string) []string {
 }
 
 func TestRouterOSApplyAndRollback(t *testing.T) {
-	f := newROS(t, "7.16.1 (stable)")
+	for _, hide := range []bool{false, true} {
+		t.Run(map[bool]string{false: "key shown", true: "fingerprint only"}[hide], func(t *testing.T) {
+			testRouterOSApplyAndRollback(t, hide)
+		})
+	}
+}
+
+// With the key hidden, rollback gets the old key's text from the registry.
+func testRouterOSApplyAndRollback(t *testing.T, hide bool) {
+	f := newROS(t, "7.25.2")
+	f.d.HideKey = hide
 	hp := f.plan(t)
+	if !strings.Contains(strings.Join(hp.notes, "\n"), "insecure RSA public exponent") {
+		t.Fatalf("RouterOS' about= must show up in the notes: %v", hp.notes)
+	}
 	if hp.blocked != "" || len(hp.ros) != 1 || hp.ros[0].user != "admin" {
 		t.Fatalf("blocked=%q ros=%+v notes=%v", hp.blocked, hp.ros, hp.notes)
 	}

@@ -326,6 +326,11 @@ func hostNotes(d *remote.HostData) []string {
 				blind++
 			}
 		}
+		for _, k := range d.ROSKeys {
+			if k.About != "" {
+				n = append(n, fmt.Sprintf("%s's %s key %s: RouterOS says %q", k.User, k.Key().Label(), k.Key().SHA256(), k.About))
+			}
+		}
 		if blind > 0 {
 			n = append(n, fmt.Sprintf("%s does not report key fingerprints: %d keys cannot be identified "+
 				"(only type rules see them, and keyreaper will not remove them); RouterOS 7 does", d.OS, blind))

@@ -32,7 +32,8 @@ type ROSKey struct {
 	Bits  int    `json:"bits,omitempty"`  //
 	FP    string `json:"fingerprint"`     // "" on versions that do not report it
 	Owner string `json:"owner,omitempty"` // key-owner / info (the comment)
-	Line  string `json:"key,omitempty"`   // the key itself, if the device shows it
+	Line  string `json:"key,omitempty"`   // the key itself, if the device shows it (7.2x does)
+	About string `json:"about,omitempty"` // RouterOS' own warning, e.g. "key uses insecure RSA public exponent!"
 }
 
 // Key returns the key as far as RouterOS reveals it.
@@ -167,9 +168,15 @@ func parseROS(out, n string) (*HostData, error) {
 			continue
 		}
 		f := rosFields(v)
-		k := ROSKey{ID: f[".id"], User: f["user"], Type: f["key-type"], FP: f["fingerprint"], Owner: f["key-owner"], Line: f["key"]}
+		k := ROSKey{ID: f[".id"], User: f["user"], Type: f["key-type"], FP: f["fingerprint"],
+			Owner: f["key-owner"], Line: f["key"], About: f["about"]}
 		if k.Owner == "" {
-			k.Owner = f["info"]
+			k.Owner = f["info"] // 7.x calls the comment info
+		}
+		// key= comes without the comment; put it back so that a key that
+		// has to be re-added gets its info again.
+		if len(strings.Fields(k.Line)) == 2 && k.Owner != "" {
+			k.Line += " " + k.Owner
 		}
 		k.Bits, _ = strconv.Atoi(f["bits"])
 		if k.ID == "" || k.User == "" {

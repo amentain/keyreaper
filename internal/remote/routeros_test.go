@@ -34,6 +34,10 @@ func TestRouterOSDetectAndFetch(t *testing.T) {
 	if hd.ROSKeys[1].Key().SHA256() != fp(ed) {
 		t.Fatal("ed25519 fingerprint")
 	}
+	// 7.25 shows key= without the comment; info is put back on.
+	if k.Line != strings.Fields(rsa)[0]+" "+strings.Fields(rsa)[1]+" me@old" || k.About == "" {
+		t.Fatalf("%q %q", k.Line, k.About)
+	}
 }
 
 func TestRouterOSAddRemove(t *testing.T) {

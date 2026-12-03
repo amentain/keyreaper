@@ -23,6 +23,8 @@ type Device struct {
 	mu      sync.Mutex
 	Version string // "7.16.1 (stable)"; a 6.x version reports no fingerprint/key-type and has no "add key="
 	Login   string // user ssh logs in as
+	// HideKey: print no key= (older 7.x); then only the fingerprint is known.
+	HideKey bool
 	Keys    []Key
 	// VerifyFP: VerifyFresh succeeds only while Login has a key with this
 	// fingerprint (what a real login with verify_identity would need).
@@ -96,13 +98,21 @@ func (d *Device) Exec(_ context.Context, cmd string) ([]byte, error) {
 		var b strings.Builder
 		fmt.Fprintf(&b, "@@%s META version %s\r\n", n, d.Version)
 		for _, k := range d.Keys {
+			// As printed by 7.25.2 (6.x: no fingerprint/key/key-type, key-owner for info):
+			// .id=*1;about=...;bits=2048;fingerprint=SHA256:...;info=me@x;key=ssh-rsa AAAA...;key-type=rsa;user=me
 			pk, _ := sshkey.ParseAuthorizedKey(k.Line)
-			f := []string{".id=" + k.ID, fmt.Sprintf("bits=%d", pk.Bits)}
-			if !d.v6() {
-				f = append(f, "fingerprint="+strings.TrimPrefix(pk.SHA256(), "SHA256:"))
+			f := []string{".id=" + k.ID}
+			if pk.Family() == "rsa" && !d.v6() {
+				f = append(f, "about=key uses insecure RSA public exponent!") // real devices: only for e != 65537
 			}
-			f = append(f, "key-owner="+pk.Comment)
-			if !d.v6() {
+			f = append(f, fmt.Sprintf("bits=%d", pk.Bits))
+			if d.v6() {
+				f = append(f, "key-owner="+pk.Comment)
+			} else {
+				f = append(f, "fingerprint="+pk.SHA256(), "info="+pk.Comment)
+				if !d.HideKey {
+					f = append(f, "key="+pk.Marshal())
+				}
 				f = append(f, "key-type="+strings.TrimPrefix(pk.Family(), "sk-"))
 			}
 			f = append(f, "user="+k.User)

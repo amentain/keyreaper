@@ -163,11 +163,14 @@ keyreaper finds out what each host is; nothing to configure.
 
 RouterOS is different enough to know about:
 
-* **Fingerprints.** RouterOS shows a key's type, size, comment and (on 7.x)
-  SHA256 fingerprint, not the key itself. Rules match by fingerprint, so
-  names and replace rules work on 7.x. RouterOS 6 reports no fingerprint:
-  its keys show up in `plan` notes, and keyreaper refuses to remove one it
-  cannot identify. Remove those by hand, or upgrade.
+* **What the device shows.** Recent RouterOS 7 (checked on 7.25.2) prints
+  the key itself (`key=`, without its comment, which is in `info=`), its
+  SHA256 fingerprint and its own warnings (`about=`, e.g. "key uses insecure
+  RSA public exponent!", shown in `scan`/`plan` notes). Older 7.x may show
+  only the fingerprint; rules match by fingerprint, so that is enough.
+  RouterOS 6 reports neither: its keys show up in `plan` notes, and
+  keyreaper refuses to remove one it cannot identify. Remove those by hand,
+  or upgrade.
 * **Key types.** New keys go in with `/user ssh-keys add key=` and, on older
   versions, by importing a file. ed25519 needs RouterOS 7 (a recent one;
   6.x is RSA/DSA only). If the device refuses the key, the host fails before
@@ -176,8 +179,9 @@ RouterOS is different enough to know about:
   add the new keys, log in with `verify_identity` on a fresh connection, and
   only then remove the old keys, then log in again. If either login fails,
   keyreaper removes what it added and puts back what it removed. It can put
-  back only keys whose text it knows: from the registry (`registry.keys`
-  with `key:`, `local`, GitHub/GitLab). `sow` registers your old key that way.
+  back only keys whose text it knows: from the device itself, or else from
+  the registry (`registry.keys` with `key:`, `local`, GitHub/GitLab; `sow`
+  registers your old key that way).
 * **Passwords.** RouterOS refuses password login for a user who has keys.
   `plan` warns when a user would be left with no keys, which turns password
   login back on.
@@ -191,8 +195,8 @@ RouterOS is different enough to know about:
   (OpenSSH's `UpdateHostKeys` can do the client side).
 * Linux `chattr +i` is detected only when the write fails (then rolled back).
 * `doas` instead of `sudo` for non-root logins (FreeBSD/OpenBSD).
-* RouterOS support is tested against a simulated device, not real hardware
-  yet; please report what your version prints.
+* RouterOS: reading keys is checked against a real 7.25.2; adding and
+  removing are tested against a simulated device only.
 * Post-quantum *signature* keys: OpenSSH has PQ key exchange
   (`mlkem768x25519-sha256`) but no PQ user keys yet; `ssh-ed25519` is the
   target for now. Unknown future key types are already parsed generically.
