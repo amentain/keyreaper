@@ -127,3 +127,28 @@ func keygen(ctx context.Context, args ...string) ([]byte, error) {
 	}
 	return out.Bytes(), nil
 }
+
+// Agent is the ssh-add binary (a variable for tests).
+var Agent = "ssh-add"
+
+// Usable checks that ssh can use the private key at path without asking
+// anything, as it must in batch mode: the key is in ssh-agent, or it has
+// no passphrase. pub is its public half.
+func Usable(ctx context.Context, path string, pub *sshkey.Key) error {
+	if out, err := exec.CommandContext(ctx, Agent, "-L").Output(); err == nil {
+		for _, l := range strings.Split(string(out), "\n") {
+			if k, err := sshkey.ParseAuthorizedKey(l); err == nil && k.SHA256() == pub.SHA256() {
+				return nil
+			}
+		}
+	}
+	if _, err := os.Stat(path); err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, Keygen, "-y", "-P", "", "-f", path)
+	if cmd.Run() == nil {
+		return nil // no passphrase
+	}
+	return fmt.Errorf("%s has a passphrase and is not in ssh-agent; the login test runs ssh in batch mode "+
+		"and cannot ask for it. Load it first: ssh-add %s", path, path)
+}

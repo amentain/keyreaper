@@ -26,6 +26,7 @@ for `sow`). Hosts need nothing installed; see [Targets](#targets).
 
 ```sh
 keyreaper sow                                 # ~/.ssh/id_rsa -> new ~/.ssh/id_ed25519 + config
+ssh-add ~/.ssh/id_ed25519                     # the login test after each change runs without prompts
 $EDITOR ~/.config/keyreaper/config.yml        # check inventory: which hosts to visit
 keyreaper scan                                # where your old key (and every other key) lives
 keyreaper plan                                # per-host diff, nothing is written
@@ -137,9 +138,11 @@ Flags: `-n` dry run, `-t ed25519|ed25519-sk|ecdsa-sk`, `-C COMMENT`,
    `authorized_keys.keyreaper.<UTC timestamp>`, written to a temp file with the
    original owner and mode, `mv`ed into place, `restorecon`ed if SELinux is
    around. A journal is written locally after every file.
-5. **Login test and auto-rollback.** The change is made through a
-   ControlMaster session that stays open; afterwards keyreaper logs in on a
-   *fresh* connection with `verify_identity` (and `sudo -n true` when
+5. **Login test and auto-rollback.** `apply` first checks that ssh can use
+   `verify_identity` without asking (in ssh-agent, or no passphrase) and
+   refuses otherwise, since every host's login test would fail. The change
+   is made through a ControlMaster session that stays open; afterwards
+   keyreaper logs in on a *fresh* connection with `verify_identity` (and `sudo -n true` when
    `sudo: true`). If that fails, every file on the host is restored through
    the still-open session.
 6. **FreeBSD `schg`/`uchg`** files block the host; keyreaper never clears

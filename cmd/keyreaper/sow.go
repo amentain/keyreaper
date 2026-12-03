@@ -97,13 +97,14 @@ func cmdSow(ctx context.Context, args []string) error {
 				return
 			}(), ", "), nk.Pub.Label())
 	}
-	fmt.Print(`
+	fmt.Printf(`
 Next:
+  ssh-add %-13s # apply's login test uses it in batch mode: no passphrase prompt
   keyreaper plan        # where the old keys sit and what changes
   keyreaper apply       # swap them on every host (backup, login test, rollback)
 Keep the old key files until apply has run everywhere; then drop them from
 ~/.ssh, ssh-agent (ssh-add -d) and any IdentityFile lines in ~/.ssh/config.
-`)
+`, tildePath(nk.Path))
 	return nil
 }
 
