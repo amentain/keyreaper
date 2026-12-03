@@ -1,0 +1,42 @@
+# keyreaper.example.yaml — copy to keyreaper.yaml and edit.
+
+inventory:
+  sources:
+    - ssh_config: ~/.ssh/config      # concrete Host aliases (no wildcards); Include is followed
+    - file: hosts.txt                # one host per line, # comments
+    - hosts: [lb-01, ch-01.example.net, root@10.0.0.7]
+  user: root                         # empty = whatever ssh_config says
+  identity: ~/.ssh/id_rsa_old        # key keyreaper logs in with (empty = ssh-agent / defaults)
+  verify_identity: ~/.ssh/id_ed25519 # key that must still work AFTER the change (default: identity)
+  sudo: false                        # true = run remote scripts via "sudo -n" (non-root logins)
+  parallel: 8
+  ssh_options: []                    # extra "-o" options, e.g. ["ProxyJump=bastion"]
+
+registry:                            # fingerprint -> human name
+  keys:
+    - name: xeenon-mbp
+      key: "ssh-ed25519 AAAA... xeenon@mbp"
+    - name: xeenon-old-rsa
+      fingerprint: "SHA256:..."
+    - name: ci-legacy
+      fingerprint: "SHA256:..."
+  local: [~/.ssh/*.pub]              # name = key comment, or file name
+  github: [xeenon]                   # https://github.com/<user>.keys -> "<user>@github"
+  gitlab: []                         # gitlab.com users, or full URLs of a self-hosted forge
+
+reap:                                # removed wherever found (one selector per rule)
+  - fingerprint: "SHA256:..."
+    reason: "left the company"
+  - type: ssh-dss
+  - type: rsa
+    max_bits: 3071                   # RSA shorter than 3072 bits
+  # - type: rsa                      # ...or all RSA, except a few
+  #   except: [ci-legacy]
+
+replace:                             # any of old -> all of new, in place
+  - name: xeenon-migration
+    old: [xeenon-old-rsa]            # registry names or fingerprints
+    new:
+      - "ssh-ed25519 AAAA... xeenon@mbp"
+      - "ssh-ed25519 AAAA... xeenon@yubikey"
+    keep_options: true               # carry from=, command=, no-pty... over to the new keys
