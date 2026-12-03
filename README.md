@@ -46,15 +46,15 @@ cp keyreaper.example.yaml ~/.config/keyreaper/config.yml   # edit
 keyreaper scan                                # key map: fingerprint -> name, hosts, users, status
 keyreaper whois SHA256:abc...                 # or a registry name, or a .pub file
 keyreaper plan                                # per-host diff, nothing is written
-keyreaper apply                               # asks you to type "reap"; -yes to skip
+keyreaper apply                               # asks you to type "reap"; --yes to skip
 keyreaper rollback lb-01                      # undo the last apply on a host
 ```
 
-Common flags: `-c FILE`, `-limit 'web-*,lb-*'`, `-j 16`, `-offline` (skip
-GitHub/GitLab), `-local` (run against this machine, for testing).
+Common flags: `-c FILE`, `--limit 'web-*,lb-*'`, `-j 16`, `--offline` (skip
+GitHub/GitLab), `--local` (run against this machine, for testing).
 `keyreaper help <command>` (or `<command> -h`) explains a command in full:
 what it reads and changes, its flags, examples and exit codes.
-`scan -json` prints the full key map for your own tooling.
+`scan --json` prints the full key map for your own tooling.
 
 ## Files
 
@@ -100,7 +100,7 @@ you need them until `apply` has been everywhere. After that, remove them from
 `IdentityFile` lines in `~/.ssh/config`.
 
 Flags: `-n` dry run, `-t ed25519|ed25519-sk|ecdsa-sk`, `-C COMMENT`,
-`-c FILE`, `-ssh-dir DIR`.
+`-c FILE`, `--ssh-dir DIR`.
 
 ## Rules
 

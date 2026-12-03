@@ -52,6 +52,7 @@ Other:
 
 Config: -c FILE, else $KEYREAPER_CONFIG, else ./keyreaper.yaml if it exists,
 else ~/.config/keyreaper/config.yml.
+Long flags work with one or two dashes: --limit and -limit are the same.
 `
 
 type app struct {
@@ -222,7 +223,7 @@ func newApp(ctx context.Context, c *common, needVerify bool) (*app, error) {
 			hosts = inventory.Filter(hosts, strings.Split(c.limit, ","))
 		}
 		if len(hosts) == 0 {
-			return nil, errors.New("no hosts (check inventory.sources and -limit)")
+			return nil, errors.New("no hosts (check inventory.sources and --limit)")
 		}
 		a.hosts = hosts
 		if a.ctlDir, err = remote.NewControlDir(); err != nil {
@@ -611,7 +612,7 @@ func cmdRollback(ctx context.Context, args []string) error {
 		return err
 	}
 	if fs.NArg() != 1 {
-		return errors.New("usage: keyreaper rollback [-ts TS] <host>")
+		return errors.New("usage: keyreaper rollback [--ts TS] <host>")
 	}
 	host := fs.Arg(0)
 	j, err := state.LoadJournal(host, *ts)

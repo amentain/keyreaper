@@ -33,8 +33,8 @@ Nothing is changed on the hosts. The result is saved to
 
 Examples:
   keyreaper scan
-  keyreaper scan -limit 'db-*' -offline
-  keyreaper scan -json | jq '.keys[] | select(.status=="reap")'
+  keyreaper scan --limit 'db-*' --offline
+  keyreaper scan --json | jq '.keys[] | select(.status=="reap")'
 
 Exit status: 0 ok, 1 some hosts could not be scanned.`,
 
@@ -55,7 +55,7 @@ blocked hosts.
 
 Examples:
   keyreaper plan
-  keyreaper plan -limit 'web-*'
+  keyreaper plan --limit 'web-*'
 
 Exit status: 0 ok, 1 error (config, inventory), 3 some hosts blocked or
 unreachable.`,
@@ -80,7 +80,7 @@ are not touched.
 
 Examples:
   keyreaper apply
-  keyreaper apply -limit lb-01 -yes
+  keyreaper apply --limit lb-01 --yes
 
 Exit status: 0 ok, 1 error or aborted, 3 some hosts not changed (failed,
 rolled back, blocked or unreachable).`,
@@ -89,7 +89,7 @@ rolled back, blocked or unreachable).`,
 
 Restore the files changed by an apply on <host> from the backups that
 apply left there, newest change first. <host> is the name as shown by
-scan/plan/apply. By default the latest apply is undone; -ts picks an
+scan/plan/apply. By default the latest apply is undone; --ts picks an
 earlier one (the journal file names in
 ~/.local/state/keyreaper/journal/<host>/ are the timestamps).
 
@@ -98,7 +98,7 @@ ssh_options). No login test is run afterwards.
 
 Examples:
   keyreaper rollback lb-01
-  keyreaper rollback -ts 20261203T101500Z lb-01
+  keyreaper rollback --ts 20261203T101500Z lb-01
 
 Exit status: 0 ok, 1 error.`,
 
@@ -166,7 +166,10 @@ func printHelp(w io.Writer, fs *flag.FlagSet) {
 	width := 0
 	fs.VisitAll(func(f *flag.Flag) {
 		name, use := flag.UnquoteUsage(f)
-		left := "-" + f.Name
+		left := "--" + f.Name // GNU style in the help; flag accepts - and -- alike
+		if len(f.Name) == 1 {
+			left = "-" + f.Name
+		}
 		if name != "" {
 			left += " " + name
 		}
