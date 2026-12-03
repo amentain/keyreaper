@@ -79,6 +79,10 @@ Compute the same plan as "keyreaper plan", print it, ask you to type
      (and "sudo -n true" with inventory.sudo). If that fails, every file
      on the host is restored through the connection still open.
 
+The login test runs ssh in batch mode, so verify_identity must work
+without a prompt: loaded in ssh-agent (ssh-add), or without passphrase.
+apply checks this before touching any host.
+
 On MikroTik RouterOS there are no files to back up, so the order is:
 add the new keys, login test, remove the old keys, login test again. A
 failed test removes what was added and puts back what was removed (keys
