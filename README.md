@@ -258,3 +258,7 @@ RouterOS is different enough to know about:
 * Post-quantum *signature* keys: OpenSSH has PQ key exchange
   (`mlkem768x25519-sha256`) but no PQ user keys yet; `ssh-ed25519` is the
   target for now. Unknown future key types are already parsed generically.
+
+## License
+
+[MIT](LICENSE)
