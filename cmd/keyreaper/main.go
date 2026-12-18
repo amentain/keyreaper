@@ -44,6 +44,8 @@ Fleet:
   whois <ref>         who owns a key and where it lives (fingerprint, name
                       or .pub file), from the last scan
   plan                show what apply would change (no writes)
+  check               for cron and CI: say nothing and exit 0 unless a key
+                      is due for a change or nobody knows whose it is
   apply               change authorized_keys: backup, login test,
                       automatic rollback
   rollback <host>     restore the files changed by an apply on <host>
@@ -72,6 +74,8 @@ type app struct {
 	mu      sync.Mutex
 	runners []remote.Runner
 	dial    func(host string) remote.Runner // tests: replaces ssh
+	// logins: also read the sshd logs of every host (last login per key).
+	logins bool
 	// verifyProblem: the login test could not use verify_identity
 	// (passphrase, not in ssh-agent). apply refuses, plan warns.
 	verifyProblem error
@@ -117,6 +121,7 @@ func main() {
 var commands = map[string]func(context.Context, []string) (int, error){
 	"scan":     func(ctx context.Context, a []string) (int, error) { return 0, cmdScan(ctx, a) },
 	"plan":     func(ctx context.Context, a []string) (int, error) { return cmdPlanApply(ctx, a, false) },
+	"check":    cmdCheck,
 	"apply":    func(ctx context.Context, a []string) (int, error) { return cmdPlanApply(ctx, a, true) },
 	"rollback": func(ctx context.Context, a []string) (int, error) { return 0, cmdRollback(ctx, a) },
 	"prune":    cmdPrune,
@@ -227,6 +232,16 @@ func newApp(ctx context.Context, c *common, needVerify bool) (*app, error) {
 	if err != nil {
 		return nil, err
 	}
+	if rules.HasAllowlist() {
+		// A registry with holes makes known keys look unknown, and the
+		// allowlist would reap them.
+		switch {
+		case c.offline && len(cfg.Registry.GitHub)+len(cfg.Registry.GitLab) > 0:
+			rules.DisableAllowlist("--offline leaves the GitHub/GitLab keys out of the registry")
+		case len(warns) > 0:
+			rules.DisableAllowlist("the registry could not be built in full (see the warnings)")
+		}
+	}
 	a := &app{cfg: cfg, reg: reg, rules: rules, local: c.local}
 	if c.local {
 		a.hosts = []string{"local"}
@@ -321,13 +336,20 @@ type fetched struct {
 	r    remote.Runner
 	data *remote.HostData
 	err  error
+	// logins is set when a.logins asked for it; never nil then, but not
+	// Usable() where the host has no sshd logs keyreaper can read.
+	logins *remote.Logins
 }
 
 func (a *app) fetchAll(ctx context.Context) []fetched {
 	return each(a, func(_ int, h string) fetched {
 		r := a.runner(h)
 		d, err := remote.Fetch(ctx, r, a.platform(h))
-		return fetched{host: h, r: r, data: d, err: err}
+		f := fetched{host: h, r: r, data: d, err: err}
+		if err == nil && a.logins {
+			f.logins = fetchLogins(ctx, r, d)
+		}
+		return f
 	})
 }
 
@@ -391,6 +413,7 @@ func cmdScan(ctx context.Context, args []string) error {
 		return err
 	}
 	defer a.close()
+	a.logins = true
 	snap := &state.Snapshot{Time: time.Now().UTC().Format(time.RFC3339)}
 	failed := 0
 	for _, f := range a.fetchAll(ctx) {
@@ -402,6 +425,11 @@ func cmdScan(ctx context.Context, args []string) error {
 			continue
 		}
 		hr.OS, hr.AKC, hr.Files, hr.Warnings = f.data.OS, f.data.AKC, len(f.data.Files), hostNotes(f.data)
+		if f.logins.Usable() {
+			hr.Logs, hr.LogDays = f.logins.Source, f.logins.Days()
+		} else if f.data.Platform != remote.RouterOS {
+			hr.Warnings = append(hr.Warnings, "no last login: "+f.logins.Problem)
+		}
 		for _, file := range f.data.Files {
 			for i, raw := range sshkey.SplitLines(file.Content) {
 				l := sshkey.ParseLine(raw)
@@ -411,11 +439,13 @@ func cmdScan(ctx context.Context, args []string) error {
 				if l.Key == nil {
 					continue
 				}
-				snap.Keys = append(snap.Keys, state.KeyRecord{
+				kr := state.KeyRecord{
 					Host: f.host, User: file.User, Path: file.Path, Line: i + 1,
 					FP: l.Key.SHA256(), MD5: l.Key.MD5(), Label: l.Key.Label(), Key: l.Key.Marshal(),
 					Comment: l.Key.Comment, Options: l.OptionNames(),
-				})
+				}
+				kr.LastLogin, kr.Idle = lastLogin(f.logins, file, l.Key)
+				snap.Keys = append(snap.Keys, kr)
 			}
 		}
 		for i, k := range f.data.ROSKeys {
@@ -451,6 +481,9 @@ func cmdScan(ctx context.Context, args []string) error {
 			fmt.Printf("! %s: %s\n", h.Host, w)
 		}
 	}
+	if why := a.rules.AllowlistOff(); why != "" {
+		fmt.Printf("! allowlist not enforced: %s\n", why)
+	}
 	fmt.Printf("%d hosts scanned (%d failed), %d distinct keys, %d occurrences. Snapshot: %s\n",
 		len(snap.Hosts), failed, len(rows), len(snap.Keys), p)
 	if failed > 0 {
@@ -479,6 +512,11 @@ type hostPlan struct {
 	ros     []rosPlan  // only RouterOS users whose keys change
 	notes   []string
 	blocked string
+	// unknown: keys that stay although nobody named them, per store.
+	unknown []unknownKeys
+	// kept: files that do not change but hold a CA key that a rule
+	// matched and keyreaper will not remove.
+	kept []filePlan
 }
 
 func (h hostPlan) changes() bool { return len(h.files)+len(h.ros) > 0 }
@@ -505,9 +543,15 @@ func (a *app) planHost(f fetched) hostPlan {
 	hp.notes = hostNotes(f.data)
 	var all []filePlan
 	for _, file := range f.data.Files {
-		p := a.rules.File(file.Content)
+		p := a.rules.FileIn(file.Content, a.env(f, file))
 		for _, w := range p.Warnings {
 			hp.notes = append(hp.notes, file.Path+": "+w)
+		}
+		if len(p.Unknown) > 0 {
+			hp.unknown = append(hp.unknown, unknownKeys{file.Path, file.User, p.Unknown})
+		}
+		if n := a.tooFresh(f.logins, file); n != "" {
+			hp.notes = append(hp.notes, n)
 		}
 		all = append(all, filePlan{file: file, plan: p})
 	}
@@ -528,6 +572,8 @@ func (a *app) planHost(f fetched) hostPlan {
 			if fp.file.Immutable() {
 				hp.blocked = fmt.Sprintf("%s is immutable (flags %s); clear the flag yourself if you really mean it", fp.file.Path, fp.file.Flags)
 			}
+		} else if len(fp.plan.Changes) > 0 {
+			hp.kept = append(hp.kept, fp)
 		}
 	}
 	allROS := a.planROS(&hp, grants)
@@ -615,7 +661,10 @@ func (a *app) planROS(hp *hostPlan, grants []plan.Grant) []rosPlan {
 	var all []rosPlan
 	for _, u := range users {
 		rp := rosPlan{user: u, keys: byUser[u]}
-		rp.plan = a.rules.Set(pubs(rp.keys))
+		rp.plan = a.rules.SetIn(pubs(rp.keys), plan.Env{Strict: a.rules.Strict(hp.host)})
+		if len(rp.plan.Unknown) > 0 {
+			hp.unknown = append(hp.unknown, unknownKeys{remote.ROSKeysPath, u, rp.plan.Unknown})
+		}
 		all = append(all, rp)
 	}
 	if hp.data.Platform == remote.RouterOS {
@@ -750,9 +799,12 @@ func cmdPlanApply(ctx context.Context, args []string, apply bool) (int, error) {
 		name = "apply"
 	}
 	fs, c := commonFlags(name)
-	yes := new(bool)
+	yes, yesAllow, jsonOut := new(bool), new(bool), new(bool)
 	if apply {
 		yes = fs.Bool("yes", false, "apply without asking you to type \"reap\"")
+		yesAllow = fs.Bool("yes-allowlist", false, "remove the keys the allowlist does not have without asking you to type \"allowlist\"")
+	} else {
+		jsonOut = fs.Bool("json", false, "print the plan as JSON instead of text")
 	}
 	if err := parse(fs, args); err != nil {
 		return 2, err
@@ -762,18 +814,23 @@ func cmdPlanApply(ctx context.Context, args []string, apply bool) (int, error) {
 		return 1, err
 	}
 	defer a.close()
+	a.logins = a.rules.MaxUnusedDays() > 0
 	if a.verifyProblem != nil {
 		if apply {
 			return 1, fmt.Errorf("login test would fail on every host: %w", a.verifyProblem)
 		}
-		fmt.Printf("! verify_identity: %v\n\n", a.verifyProblem)
+		if !*jsonOut {
+			fmt.Printf("! verify_identity: %v\n\n", a.verifyProblem)
+		}
 	}
 	fetchedHosts := a.fetchAll(ctx)
 	var plans []hostPlan
-	var nHosts, nFiles, nRemoved, nAdded, nBlocked, nFailed int
+	var nHosts, nFiles, nRemoved, nAdded, nBlocked, nFailed, nAllowKeys, nAllowHosts int
 	for _, f := range fetchedHosts {
 		hp := a.planHost(f)
-		printPlan(hp)
+		if !*jsonOut {
+			printPlan(hp)
+		}
 		plans = append(plans, hp)
 		switch {
 		case hp.err != nil:
@@ -783,15 +840,36 @@ func cmdPlanApply(ctx context.Context, args []string, apply bool) (int, error) {
 		case hp.changes():
 			nHosts++
 			nFiles += hp.stores()
+			allow := 0
 			for _, ch := range hp.allChanges() {
 				switch ch.Action {
 				case plan.Reap, plan.Replace:
 					nRemoved++
+					if ch.Detail == plan.AllowlistDetail {
+						allow++
+					}
 				case plan.Add:
 					nAdded++
 				}
 			}
+			if allow > 0 {
+				nAllowKeys += allow
+				nAllowHosts++
+			}
 		}
+	}
+	if *jsonOut {
+		doc := a.planDoc(plans)
+		if err := writeJSON(os.Stdout, doc); err != nil {
+			return 1, err
+		}
+		if nFailed+nBlocked > 0 {
+			return 3, nil
+		}
+		return 0, nil
+	}
+	for _, n := range a.runNotes(plans) {
+		fmt.Printf("! %s\n", n)
 	}
 	fmt.Printf("Plan: %d hosts, %d files, %d keys removed, %d added. %d blocked, %d unreachable.\n",
 		nHosts, nFiles, nRemoved, nAdded, nBlocked, nFailed)
@@ -806,6 +884,15 @@ func cmdPlanApply(ctx context.Context, args []string, apply bool) (int, error) {
 		var answer string
 		fmt.Scanln(&answer)
 		if answer != "reap" {
+			return 1, errors.New("aborted")
+		}
+	}
+	if nAllowKeys > 0 && !*yesAllow {
+		fmt.Printf("Allowlist: %d keys on %d hosts go only because they are not in the registry; no rule names them.\n"+
+			"Type 'allowlist' to continue: ", nAllowKeys, nAllowHosts)
+		var answer string
+		fmt.Scanln(&answer)
+		if answer != "allowlist" {
 			return 1, errors.New("aborted")
 		}
 	}
@@ -1033,7 +1120,7 @@ func cmdWhois(ctx context.Context, args []string) error {
 				if len(k.Options) > 0 {
 					opts = " [" + strings.Join(k.Options, ",") + "]"
 				}
-				fmt.Printf("    %-24s %-10s %s:%d%s\n", k.Host, k.User, k.Path, k.Line, opts)
+				fmt.Printf("    %-24s %-10s %s:%d%s%s\n", k.Host, k.User, k.Path, k.Line, opts, whoisLogin(k))
 			}
 		}
 	}

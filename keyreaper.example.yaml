@@ -36,6 +36,10 @@ reap:                                # removed wherever found (one selector per 
     max_bits: 3071                   # RSA shorter than 3072 bits
   # - type: rsa                      # ...or all RSA, except a few
   #   except: [ci-legacy]
+  # - unused_days: 180               # any key with no login for 180 days, by the sshd logs of
+  #   except: [ci-legacy]            #   each host (only where the logs go back that far)
+  # - type: rsa                      # ...or as a condition on another selector
+  #   unused_days: 30
 
 replace:                             # any of old -> all of new, in place
   - name: xeenon-migration
@@ -56,3 +60,7 @@ grant:                               # roll keys out: add them on every host of 
     options: 'from="10.0.0.0/8"'     # optional, put in front of each key
     expires: 2027-01-31              # optional: sshd refuses the keys from then on (host's time zone;
                                      # "2027-01-31 18:00Z" for a time in UTC). Not for dropbear/RouterOS.
+
+# allowlist:                         # strict hosts: every key that is not in the registry is reaped
+#   groups: [db]                     # inventory.groups names...
+#   hosts: ["bastion-*"]             # ...and/or host globs; everywhere else unknown keys are left alone

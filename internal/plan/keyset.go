@@ -10,20 +10,24 @@ type SetPlan struct {
 	Add      []string // "<type> <base64> [comment]" lines to add
 	AddFPs   []string // fingerprints of Add, same order
 	Changes  []Change
+	Unknown  []Change // as in FilePlan
 	Warnings []string
 }
 
 func (p SetPlan) Changed() bool { return len(p.Remove)+len(p.Add) > 0 }
 
-// Set plans one user's key set. A key known by neither blob nor
+// Set plans one user's key set, without the allowlist.
+func (r *Rules) Set(keys []*sshkey.Key) SetPlan { return r.SetIn(keys, Env{}) }
+
+// SetIn plans one user's key set in env. A key known by neither blob nor
 // fingerprint can only be matched by type rules.
-func (r *Rules) Set(keys []*sshkey.Key) SetPlan {
+func (r *Rules) SetIn(keys []*sshkey.Key, env Env) SetPlan {
 	var p SetPlan
 	actions := make([]Action, len(keys))
 	details := make([]string, len(keys))
 	surviving := map[string]bool{}
 	for i, k := range keys {
-		actions[i], details[i] = r.Classify(sshkey.Line{Key: k})
+		actions[i], details[i] = r.ClassifyIn(sshkey.Line{Key: k}, env)
 		if actions[i] != Reap && actions[i] != Replace && k.SHA256() != "" {
 			surviving[k.SHA256()] = true
 		}
@@ -48,6 +52,8 @@ func (r *Rules) Set(keys []*sshkey.Key) SetPlan {
 		case Reap:
 			p.Remove = append(p.Remove, i)
 			p.Changes = append(p.Changes, Change{Reap, i + 1, k.SHA256(), k.Label(), r.name(k), details[i]})
+		case Unknown:
+			p.Unknown = append(p.Unknown, Change{Unknown, i + 1, k.SHA256(), k.Label(), "?", k.Comment})
 		}
 	}
 	return p
