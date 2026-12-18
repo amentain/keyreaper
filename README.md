@@ -10,7 +10,23 @@ rollback.
 Built for the 2026 RSA mess: get `ssh-rsa` (and `ssh-dss`) out of every
 `authorized_keys` on the fleet without locking yourself out.
 
-## Build
+## Install
+
+Binaries for Linux, macOS and FreeBSD (amd64 and arm64) are attached to every
+[release](https://github.com/amentain/keyreaper/releases), with their SHA-256
+in `checksums.txt`:
+
+```sh
+curl -fLo keyreaper https://github.com/amentain/keyreaper/releases/latest/download/keyreaper-linux-amd64
+chmod +x keyreaper && ./keyreaper version
+```
+
+Later, `keyreaper update` replaces the binary with the latest release: it
+downloads the build for this OS and architecture, verifies it against
+`checksums.txt` and checks that it starts before swapping it in.
+`keyreaper update --check` only says whether a newer release exists.
+
+Or build from source:
 
 ```sh
 go build -o keyreaper ./cmd/keyreaper
@@ -245,6 +261,15 @@ RouterOS is different enough to know about:
 * `rollback <host>` does the same undo from the journal.
 * Commands go as the ssh command line on connections of their own (RouterOS
   does not read stdin scripts); `sudo` is ignored there.
+
+## Releasing
+
+Push a tag `vMAJOR.MINOR.PATCH`. The
+[release workflow](.github/workflows/release.yml) runs the tests, builds the
+binaries with `scripts/build-release.sh` (the version comes from the tag) and
+publishes them with `checksums.txt` as a GitHub release. A tag with a suffix,
+such as `v0.3.0-rc.1`, is published as a pre-release, which `keyreaper update`
+skips.
 
 ## Not yet
 

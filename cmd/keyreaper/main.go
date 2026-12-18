@@ -28,6 +28,7 @@ import (
 	"github.com/amentain/keyreaper/internal/state"
 )
 
+// version is set from the tag in release builds (-ldflags "-X main.version=...").
 var version = "0.1.0-dev"
 
 const usage = `keyreaper — reaps dead SSH keys, sows new ones
@@ -48,6 +49,8 @@ Fleet:
   rollback <host>     restore the files changed by an apply on <host>
 
 Other:
+  update              replace this binary with the latest release from
+                      GitHub (--check: only say whether there is one)
   version             print the version
   help <command>      detailed help for a command (same as <command> -h)
 
@@ -116,6 +119,7 @@ var commands = map[string]func(context.Context, []string) (int, error){
 	"rollback": func(ctx context.Context, a []string) (int, error) { return 0, cmdRollback(ctx, a) },
 	"whois":    func(ctx context.Context, a []string) (int, error) { return 0, cmdWhois(ctx, a) },
 	"sow":      func(ctx context.Context, a []string) (int, error) { return 0, cmdSow(ctx, a) },
+	"update":   func(ctx context.Context, a []string) (int, error) { return 0, cmdUpdate(ctx, a) },
 }
 
 type common struct {

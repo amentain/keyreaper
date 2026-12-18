@@ -29,18 +29,6 @@ in the README under [Not yet](README.md#not-yet).
   grant with options blocks RouterOS now.
 * **`doas` instead of `sudo`** for non-root logins (FreeBSD/OpenBSD).
 
-## Engineering
-
-* **Release build in CI.** A workflow that runs on a version tag, builds the
-  binaries (linux/darwin/freebsd) with the version taken from the tag
-  (`0.1.0-dev` is hardcoded now) and publishes them with checksums as a
-  GitHub release. CI already runs gofmt, vet and tests on pull requests and
-  cross-compiles, but publishes nothing.
-* **Updating from GitHub releases.** `keyreaper update` (name open): look up
-  the latest release, download the binary for this OS/arch, verify its
-  checksum and replace the running binary; `--check` only reports whether a
-  newer version exists. Depends on the release build above.
-
 ## Later
 
 * **Host keys and `known_hosts` rotation** (`/etc/ssh/ssh_host_rsa_key`;
