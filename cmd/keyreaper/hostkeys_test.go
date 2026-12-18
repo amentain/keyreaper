@@ -88,6 +88,18 @@ func TestPlanHostKeys(t *testing.T) {
 	if _, blocked := planHostKeys(config.Hostkeys{Ensure: []string{"ed25519"}}, hk, false); !strings.Contains(blocked, "HostKey /etc/ssh/ssh_host_ed25519_key") {
 		t.Errorf("no slot: blocked %q", blocked)
 	}
+	for _, osName := range []string{"Darwin", "OpenBSD", "NetBSD"} {
+		hk = host(rsa2k, ed)
+		hk.OS = osName
+		if _, blocked := planHostKeys(config.Hostkeys{Retire: weakRSA}, hk, false); !strings.Contains(blocked, "only on Linux and FreeBSD") {
+			t.Errorf("%s: blocked %q", osName, blocked)
+		}
+	}
+	hk = host(rsa2k, ed)
+	hk.OS = "FreeBSD"
+	if _, blocked := planHostKeys(config.Hostkeys{Retire: weakRSA}, hk, false); blocked != "" {
+		t.Errorf("FreeBSD: blocked %q", blocked)
+	}
 	hk = host(ed)
 	hk.KeyGen = false
 	if _, blocked := planHostKeys(config.Hostkeys{}, hk, true); !strings.Contains(blocked, "ssh-keygen") {
@@ -178,7 +190,7 @@ func newFakeHost(t *testing.T, name string, types ...string) *fakeHost {
 		t.Fatal(err)
 	}
 	h := &fakeHost{t: t, dir: dir, name: name, known: filepath.Join(t.TempDir(), "known_hosts")}
-	h.Local = remote.Local{Env: []string{"KR_SSHD=" + sshd, "KR_SSHD_RELOAD=echo reload >> " + dir + "/reloads"}}
+	h.Local = remote.Local{Env: []string{"KR_OS=Linux", "KR_SSHD=" + sshd, "KR_SSHD_RELOAD=echo reload >> " + dir + "/reloads"}}
 	h.loaded = h.current()
 	return h
 }
@@ -362,7 +374,7 @@ func TestHostKeysRefusals(t *testing.T) {
 	before := h.current()
 	cfg := config.Hostkeys{Retire: []config.HostkeyRule{{Type: "rsa"}}, Ensure: []string{"ed25519"}}
 	const ts = "20261218T120000Z"
-	changes, blocked := planHostKeys(cfg, &remote.HostKeys{
+	changes, blocked := planHostKeys(cfg, &remote.HostKeys{OS: "Linux",
 		Paths:  []string{h.dir + "/ssh_host_rsa_key", h.dir + "/ssh_host_ecdsa_key", h.dir + "/ssh_host_ed25519_key"},
 		Keys:   []remote.HostKey{{Path: h.dir + "/ssh_host_rsa_key", Pub: before[0]}, {Path: h.dir + "/ssh_host_ecdsa_key", Pub: before[1]}},
 		KeyGen: true}, false)
