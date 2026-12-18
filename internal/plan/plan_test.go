@@ -187,3 +187,105 @@ func TestNewKeyThatWouldBeReapedIsInvalid(t *testing.T) {
 		t.Fatalf("expected compile error, got %v", err)
 	}
 }
+
+func TestUnusedDays(t *testing.T) {
+	f := newFixture()
+	idle := func(days int) plan.Env { return plan.Env{Idle: func(*sshkey.Key) int { return days }} }
+	line := func(s string) sshkey.Line { return sshkey.ParseLine(s) }
+	r := rules(t, f, func(c *config.Config) {
+		c.Reap = []config.ReapRule{{Type: "rsa", UnusedDays: 90}, {UnusedDays: 365, Except: []string{"ci-legacy"}}}
+		c.Replace = nil
+		c.Grant = []config.GrantRule{{Keys: []string{f.newEd}, Hosts: []string{"*"}}}
+	})
+	for _, c := range []struct {
+		name, key string
+		env       plan.Env
+		want      plan.Action
+		detail    string
+	}{
+		{"no login history: never", f.oldRSA, plan.Env{}, plan.Keep, ""},
+		{"history unknown for this key", f.oldRSA, idle(-1), plan.Keep, ""},
+		{"not idle long enough", f.oldRSA, idle(89), plan.Keep, ""},
+		{"type and idle", f.oldRSA, idle(90), plan.Reap, "type rsa, no login for 90+ days"},
+		{"other type, first rule passes", f.stranger, idle(364), plan.Unknown, ""},
+		{"any key idle for a year", f.stranger, idle(400), plan.Reap, "no login for 400+ days"},
+		{"except", f.strongRSA, idle(80), plan.Keep, ""},
+		{"a key that a grant rule adds has no logins yet", f.newEd, idle(400), plan.Keep, ""},
+		{"a CA is reported, not reaped", "cert-authority " + f.stranger, idle(400), plan.Protected,
+			"cert-authority matched by no login for 400+ days; reap it by fingerprint if you mean it"},
+	} {
+		if act, detail := r.ClassifyIn(line(c.key), c.env); act != c.want || detail != c.detail {
+			t.Errorf("%s: %s %q, want %s %q", c.name, act, detail, c.want, c.detail)
+		}
+	}
+	if r.MaxUnusedDays() != 365 {
+		t.Error(r.MaxUnusedDays())
+	}
+	// Only keys idle long enough leave the file.
+	env := plan.Env{Idle: func(k *sshkey.Key) int {
+		if k.SHA256() == fp(f.oldRSA) {
+			return 120
+		}
+		return 3
+	}}
+	p := r.FileIn(f.oldRSA+"\n"+f.weakRSA+"\n", env)
+	if p.New != f.weakRSA+"\n" {
+		t.Fatalf("got:\n%s", p.New)
+	}
+	if r.File(f.oldRSA + "\n").Changed() {
+		t.Fatal("without login history an unused_days rule changes nothing")
+	}
+}
+
+// A replace rule may bring in a key that only an unused_days rule could
+// remove: that is not a config error, the rule leaves such keys alone.
+func TestUnusedDaysDoesNotConflictWithNewKeys(t *testing.T) {
+	f := newFixture()
+	r := rules(t, f, func(c *config.Config) { c.Reap = []config.ReapRule{{Type: "ed25519", UnusedDays: 30}} })
+	env := plan.Env{Idle: func(*sshkey.Key) int { return 500 }}
+	p := r.FileIn(f.oldRSA+"\n"+f.stranger+"\n", env)
+	if p.New != f.newEd+"\n"+f.newEd2+"\n" {
+		t.Fatalf("got:\n%s", p.New)
+	}
+}
+
+func TestAllowlist(t *testing.T) {
+	f := newFixture()
+	r := rules(t, f, func(c *config.Config) {
+		c.Inventory.Groups = map[string][]string{"db": {"db-*"}}
+		c.Allowlist = config.Allowlist{Groups: []string{"db"}, Hosts: []string{"bastion"}}
+	})
+	for host, want := range map[string]bool{"db-1": true, "bastion": true, "web-1": false, "local": false} {
+		if r.Strict(host) != want {
+			t.Errorf("Strict(%s) = %v", host, !want)
+		}
+	}
+	f.ca = testkeys.Ed25519("corp-ca") // not RSA: no type rule of the fixture matches it
+	in := "# keep me\n" + f.strongRSA + "\n" + f.stranger + "\nnot a key\ncert-authority " + f.ca + "\n"
+	loose := r.FileIn(in, plan.Env{})
+	if loose.Changed() || len(loose.Unknown) != 2 || loose.Unknown[0].FP != fp(f.stranger) || loose.Unknown[0].Detail != "who@knows" {
+		t.Fatalf("not strict: changed %v, unknown %+v", loose.Changed(), loose.Unknown)
+	}
+	strict := r.FileIn(in, plan.Env{Strict: true})
+	// The named key, the comment and the junk line stay; an unknown CA is
+	// reported, not removed.
+	if strict.New != "# keep me\n"+f.strongRSA+"\nnot a key\ncert-authority "+f.ca+"\n" {
+		t.Fatalf("got:\n%s", strict.New)
+	}
+	if len(strict.Unknown) != 0 || len(strict.Changes) != 2 ||
+		strict.Changes[0].Action != plan.Reap || strict.Changes[0].Detail != plan.AllowlistDetail ||
+		strict.Changes[1].Action != plan.Protected {
+		t.Fatalf("changes %+v, unknown %+v", strict.Changes, strict.Unknown)
+	}
+	// RouterOS 6 does not say which key it holds: never removed blindly.
+	blind := sshkey.FromFingerprint("ssh-rsa", 0, "", "")
+	known, _ := sshkey.ParseAuthorizedKey(f.stranger)
+	sp := r.SetIn([]*sshkey.Key{blind, known}, plan.Env{Strict: true})
+	if len(sp.Remove) != 1 || sp.Remove[0] != 1 || len(sp.Unknown) != 1 {
+		t.Fatalf("set: %+v", sp)
+	}
+	r.DisableAllowlist("offline")
+	if r.Strict("db-1") || r.AllowlistOff() != "offline" {
+		t.Fatal("disabled allowlist must not apply")
+	}
+}
