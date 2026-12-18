@@ -165,6 +165,73 @@ Examples:
 Exit status: 0 ok, 1 error or aborted, 3 some hosts unreachable or not
 pruned.`,
 
+	"hostkeys": `Usage: keyreaper hostkeys [flags]
+       keyreaper hostkeys plan [flags]
+       keyreaper hostkeys apply [flags]
+       keyreaper hostkeys rollback [--ts TS] <host>
+
+The keys sshd proves itself with (/etc/ssh/ssh_host_*_key) and the lines
+for them in your known_hosts. Without a command it only shows, host by
+host, each host key: type, fingerprint, file, and whether your known_hosts
+has it. Hosts that share their keys (cloned images) are pointed out; two
+inventory names of one machine are shown, and changed, as one host.
+
+What plan and apply do comes from the config and one flag:
+
+  hostkeys:
+    retire:              # host keys to remove
+      - type: ssh-dss
+      - type: rsa
+        max_bits: 3071
+    ensure: [ed25519]    # types every host must have (ed25519, rsa, ecdsa)
+
+  --regenerate           replace every key that stays with a new one of
+                         the same type (cloned images, a leaked key)
+
+A missing ensure type is generated where sshd already looks for it; new
+RSA keys are 4096 bits. A host is blocked rather than left without host
+keys, and when sshd uses HostCertificate or has explicit HostKey lines
+with no place for the new type. keyreaper never edits sshd_config.
+
+apply, per host, after you type "rotate":
+
+  1. generates the new keys next to the old ones (ssh-keygen on the host)
+     and reads their public halves through the session it already has;
+  2. adds them to your known_hosts, under the very names the host has
+     there (hashed entries, "name,address" lists, [host]:port), after
+     copying the file to known_hosts.keyreaper.<UTC timestamp>;
+  3. copies each key file it will touch to <file>.keyreaper.<timestamp>,
+     swaps the keys, runs "sshd -t" and reloads sshd; open sessions stay;
+  4. logs in on a fresh connection that trusts only the new keys, and
+     checks that a retired type is no longer offered. If that fails, the
+     old files go back through the open session and known_hosts ends as
+     it began;
+  5. removes the old keys from your known_hosts.
+
+Only your own known_hosts is edited (the files ssh itself would use for
+the host, see "ssh -G"). For everyone else, apply writes the current keys
+of the changed hosts as known_hosts lines to
+~/.local/state/keyreaper/hostkeys/<timestamp>.known_hosts.
+
+rollback puts the old key files back on <host> from their backups,
+reloads sshd and restores your known_hosts entries, from the journal in
+~/.local/state/keyreaper/hostkeys/<host>/ on this machine.
+
+Linux and FreeBSD with OpenSSH only: dropbear and RouterOS hosts are
+skipped. Reading host keys needs root (or inventory.sudo). The backups
+hold private keys, mode 600 like the originals; remove them when you no
+longer want to roll back.
+
+Examples:
+  keyreaper hostkeys
+  keyreaper hostkeys plan --group web
+  keyreaper hostkeys apply --limit 'db-*'
+  keyreaper hostkeys apply --regenerate --limit web-07
+  keyreaper hostkeys rollback web-07
+
+Exit status: 0 ok, 1 error or aborted, 3 some hosts blocked, unreachable
+or rolled back.`,
+
 	"whois": `Usage: keyreaper whois [flags] <ref>
 
 Who owns a key and where it lives, from the last scan (run "keyreaper

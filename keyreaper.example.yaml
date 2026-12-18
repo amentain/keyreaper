@@ -54,3 +54,10 @@ grant:                               # roll keys out: add them on every host of 
     hosts: ["cache-*"]               # ...and/or host globs (at least one of the two)
     users: [deploy]                  # whose authorized_keys (default: the user keyreaper logs in as)
     options: 'from="10.0.0.0/8"'     # optional, put in front of each key
+
+hostkeys:                            # sshd host keys, for "keyreaper hostkeys plan/apply"
+  retire:                            # removed from every host
+    - type: ssh-dss
+    - type: rsa
+      max_bits: 3071
+  ensure: [ed25519]                  # generated where missing (ed25519, rsa, ecdsa)

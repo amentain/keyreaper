@@ -65,6 +65,7 @@ keyreaper plan                                # per-host diff, nothing is writte
 keyreaper apply                               # asks you to type "reap"; --yes to skip
 keyreaper rollback lb-01                      # undo the last apply on a host
 keyreaper prune --keep 3                      # remove old backups from the hosts; asks you to type "prune"
+keyreaper hostkeys                            # sshd host keys and your known_hosts, see "Host keys"
 ```
 
 Common flags: `-c FILE`, `--limit 'web-*,lb-*'`, `--group web` (hosts of
@@ -208,6 +209,59 @@ keyreaper apply --group web
   then login test). RouterOS cannot restrict a key, so a grant with
   `options` blocks such a host instead of granting more than you asked.
 
+## Host keys: `hostkeys`
+
+The other half of an ssh login: the keys sshd proves itself with
+(`/etc/ssh/ssh_host_*_key`) and the lines for them in your `known_hosts`.
+
+```sh
+keyreaper hostkeys                 # show every host key, and whether known_hosts has it
+keyreaper hostkeys plan            # what apply would change
+keyreaper hostkeys apply           # asks you to type "rotate"
+keyreaper hostkeys apply --regenerate --limit web-07   # new keys of the same types
+keyreaper hostkeys rollback web-07 # old keys back, on the host and in known_hosts
+```
+
+```yaml
+hostkeys:
+  retire:                # host keys to remove
+    - type: ssh-dss
+    - type: rsa
+      max_bits: 3071
+  ensure: [ed25519]      # generated where missing (ed25519, rsa, ecdsa)
+```
+
+`--regenerate` replaces every key that stays with a new one of the same type:
+for machines cloned from one image (the listing points them out) or a leaked
+key. Two inventory names of one machine are changed once, as one host.
+
+For each host, `apply`:
+
+1. generates the new keys next to the old ones and reads their public halves
+   through the session it already has, so the new key is never taken on
+   trust from the network;
+2. adds them to your `known_hosts` under the names the host already has
+   there (hashed entries, `name,address` lists, `[host]:port`), after copying
+   the file to `known_hosts.keyreaper.<UTC timestamp>`;
+3. copies each key file it touches to `<file>.keyreaper.<timestamp>`, swaps
+   the keys, runs `sshd -t` and reloads sshd (open sessions stay);
+4. logs in on a fresh connection that trusts only the new keys and checks
+   that a retired type is no longer offered; if not, the old files go back
+   through the open session and `known_hosts` ends as it began;
+5. removes the old keys from your `known_hosts`.
+
+A host is blocked rather than left without host keys, and when sshd uses
+`HostCertificate` or its explicit `HostKey` lines have no place for a new
+type: keyreaper never edits `sshd_config`. Linux and FreeBSD with OpenSSH
+only; reading host keys needs root or `inventory.sudo`.
+
+Only your own `known_hosts` is edited (the files `ssh -G <host>` names).
+Other people and machines will see "host identification has changed": warn
+them first. The current keys of the changed hosts are written as
+`known_hosts` lines to `~/.local/state/keyreaper/hostkeys/<timestamp>.known_hosts`
+to hand out. The backups in `/etc/ssh` hold the old private keys (same mode
+as the originals) and stay until you remove them.
+
 ## Safety model
 
 1. **Discovery is honest.** `AuthorizedKeysFile` comes from `sshd -T`
@@ -294,8 +348,9 @@ skips.
 
 Planned features are listed in [TODO.md](TODO.md).
 
-* Host keys (`/etc/ssh/ssh_host_rsa_key`) and `known_hosts` rotation
-  (OpenSSH's `UpdateHostKeys` can do the client side).
+* Host keys: only your own `known_hosts` is updated; the backups of old
+  host keys in `/etc/ssh` are not pruned; dropbear and RouterOS host keys
+  are not handled.
 * Linux `chattr +i` is detected only when the write fails (then rolled back).
 * `doas` instead of `sudo` for non-root logins (FreeBSD/OpenBSD).
 * RouterOS: reading keys, the `add key=` syntax and error messages are

@@ -19,6 +19,28 @@ type Config struct {
 	Reap      []ReapRule    `yaml:"reap" json:"reap"`
 	Replace   []ReplaceRule `yaml:"replace" json:"replace"`
 	Grant     []GrantRule   `yaml:"grant" json:"grant"`
+	Hostkeys  Hostkeys      `yaml:"hostkeys" json:"hostkeys"`
+}
+
+// Hostkeys says what "keyreaper hostkeys" does to sshd host keys.
+type Hostkeys struct {
+	// Retire removes matching host keys from the hosts.
+	Retire []HostkeyRule `yaml:"retire" json:"retire"`
+	// Ensure lists key types (ed25519, rsa, ecdsa) every host must have;
+	// a missing one is generated.
+	Ensure []string `yaml:"ensure" json:"ensure"`
+}
+
+// HostkeyRule matches host keys by type ("rsa", "ssh-dss", ...) and,
+// with MaxBits, only those of at most that many bits.
+type HostkeyRule struct {
+	Type    string `yaml:"type" json:"type"`
+	MaxBits int    `yaml:"max_bits" json:"max_bits"`
+}
+
+// Matches reports whether the rule covers the key.
+func (r HostkeyRule) Matches(k *sshkey.Key) bool {
+	return TypeMatches(r.Type, k) && (r.MaxBits == 0 || (k.Bits > 0 && k.Bits <= r.MaxBits))
 }
 
 type Inventory struct {
@@ -235,6 +257,19 @@ func (c *Config) Validate() error {
 				errs = append(errs, fmt.Errorf("%s: key: %v", label, err))
 			}
 			// Options and reap conflicts are checked by plan.Compile.
+		}
+	}
+	for i, r := range c.Hostkeys.Retire {
+		if r.Type == "" {
+			errs = append(errs, fmt.Errorf("hostkeys.retire[%d]: type is required", i))
+		}
+		if r.MaxBits < 0 {
+			errs = append(errs, fmt.Errorf("hostkeys.retire[%d]: bad max_bits", i))
+		}
+	}
+	for i, t := range c.Hostkeys.Ensure {
+		if t != "ed25519" && t != "rsa" && t != "ecdsa" {
+			errs = append(errs, fmt.Errorf("hostkeys.ensure[%d]: %q is not one of ed25519, rsa, ecdsa", i, t))
 		}
 	}
 	return errors.Join(errs...)
