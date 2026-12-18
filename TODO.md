@@ -29,12 +29,6 @@ in the README under [Not yet](README.md#not-yet).
   grant with options blocks RouterOS now.
 * **`doas` instead of `sudo`** for non-root logins (FreeBSD/OpenBSD).
 
-## Engineering
-
-* **Tests for packages that have none**: `registry`, `inventory`, `report`,
-  `state`. First of all `ssh_config` parsing with `Include`, and parsing of
-  GitHub/GitLab keys.
-
 ## Later
 
 * **Host keys and `known_hosts` rotation** (`/etc/ssh/ssh_host_rsa_key`;
