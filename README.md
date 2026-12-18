@@ -59,12 +59,13 @@ example config:
 ```sh
 mkdir -p ~/.config/keyreaper
 cp keyreaper.example.yaml ~/.config/keyreaper/config.yml   # edit
-keyreaper scan                                # key map: fingerprint -> name, hosts, users, status
+keyreaper scan                                # key map: fingerprint -> name, hosts, users, last login, status
 keyreaper whois SHA256:abc...                 # or a registry name, or a .pub file
 keyreaper plan                                # per-host diff, nothing is written
 keyreaper apply                               # asks you to type "reap"; --yes to skip
 keyreaper rollback lb-01                      # undo the last apply on a host
 keyreaper prune --keep 3                      # remove old backups from the hosts; asks you to type "prune"
+keyreaper check                               # cron/CI: silent and 0 while the fleet stays clean
 keyreaper hostkeys                            # sshd host keys and your known_hosts, see "Host keys"
 ```
 
@@ -73,7 +74,8 @@ Common flags: `-c FILE`, `--limit 'web-*,lb-*'`, `--group web` (hosts of
 GitHub/GitLab), `--local` (run against this machine, for testing).
 `keyreaper help <command>` (or `<command> -h`) explains a command in full:
 what it reads and changes, its flags, examples and exit codes.
-`scan --json` prints the full key map for your own tooling.
+`scan --json` prints the full key map for your own tooling, `plan --json`
+the plan.
 
 ## Files
 
@@ -149,7 +151,9 @@ Flags: `-n` dry run, `-t ed25519|ed25519-sk|ecdsa-sk`, `-C COMMENT`,
   same hosts as a named key, a hint like `same hosts as xeenon-mbp (92%)`.
   Hints are never turned into names.
 * **reap** removes keys by `fingerprint`, `name`, or `type` (`rsa`, `ssh-rsa`,
-  `dsa`, `ecdsa`, …) with optional `max_bits` and `except`.
+  `dsa`, `ecdsa`, …) with optional `max_bits` and `except`. `unused_days: N`
+  narrows a rule to keys nobody has logged in with for N days, or stands
+  alone for "any such key"; see [Dead keys](#dead-keys-last-login-and-unused_days).
 * **replace** removes any of `old` and inserts all of `new` at the same
   position, keeping the old line's options (`from=`, `command=`, …) unless
   `keep_options: false`. `new` takes public key lines or registry names. A
@@ -159,10 +163,96 @@ Flags: `-n` dry run, `-t ed25519|ed25519-sk|ecdsa-sk`, `-C COMMENT`,
   not added twice.
 * `replace` wins over `reap` for the same key.
 * Keys that match no rule are **never** touched; unparseable lines are kept
-  byte-for-byte; files with nothing to change are not rewritten.
+  byte-for-byte; files with nothing to change are not rewritten. The one
+  exception is opt-in: hosts under the [allowlist](#strict-hosts-allowlist).
 * Unknown names in rules are errors — a typo must not silently match nothing.
   A `new` key that a `reap` rule would remove (its `except` honoured) is a
   config error too.
+
+## Dead keys: last login and `unused_days`
+
+sshd logs every key login (`Accepted publickey for root from … ssh2: ED25519
+SHA256:…`). `scan` reads those lines on each host, from the systemd journal
+and from `/var/log/auth.log`, `secure`, `authlog` with their rotated copies,
+and shows a `LAST LOGIN` column: the day of the latest login with the key on
+any host, `none in 34d` when the logs (34 days of them) have no login, `?`
+when there are no usable logs. A certificate login counts for the
+`cert-authority` line of its CA.
+
+A reap rule can go by the same data:
+
+```yaml
+reap:
+  - unused_days: 180            # any key nobody used for half a year
+    except: [break-glass]
+  - type: rsa                   # or as a condition on fingerprint, name or type
+    unused_days: 30
+```
+
+A key is reaped as unused only where that is proven, per host and per user
+whose file it is in. All of these must be at least N days old:
+
+* the last login with the key as that user;
+* the start of the host's logs. With the usual four weeks of rotated
+  `auth.log`, a 180-day rule matches nothing there. `plan` ends with the
+  hosts whose logs are too short, so raise the retention or lower N;
+* the last change of the key file: a key added last week was not unused for
+  half a year. After any edit of a file (an `apply` too) its keys wait.
+
+Logs count only if they show a key login within the last day (keyreaper has
+just made one itself), which rules out stale files and a `LogLevel` that
+hides logins. Keys that a `replace` or `grant` rule adds are never reaped as
+unused. A `cert-authority` line matched by `unused_days` alone is reported,
+not removed. What the logs cannot show: a gap in the middle of them, and
+logins through another sshd or `AuthorizedKeysCommand`. dropbear and
+RouterOS hosts have no such history and are never touched by these rules.
+Reading the logs needs root (or `sudo: true`).
+
+## Strict hosts: `allowlist`
+
+By default a key under no rule stays, known or not. For machines where only
+registered keys may log in:
+
+```yaml
+allowlist:
+  groups: [db]                  # inventory.groups names
+  hosts: ["bastion-*"]          # and/or host globs; ["*"] for the whole fleet
+```
+
+On those hosts `plan`/`apply` reap every key that is not in the registry
+(`not in the registry (allowlist)`), for every user. `apply` asks for these
+separately: after `reap` you type `allowlist` (`--yes-allowlist` for
+unattended runs; `--yes` alone does not cover it).
+
+* The registry must be whole. With `--offline` while it lists GitHub/GitLab
+  users, or when a source could not be read, the allowlist is not enforced
+  in that run and the plan says so.
+* The lockout guard still holds: if `verify_identity` is not in the registry,
+  the host is blocked, not emptied.
+* An unknown `cert-authority` line is reported, not removed: name it in the
+  registry or reap it by fingerprint.
+* Unparseable lines stay, as everywhere. On RouterOS 6, keys the device
+  cannot identify stay too.
+
+## Drift: `check` and `plan --json`
+
+Once the fleet is clean, keep it clean from cron or CI:
+
+```sh
+keyreaper check                 # prints nothing and exits 0 while there is no drift
+```
+
+Drift is a change `apply` would make (a reaped key is back, a granted key is
+gone, a strict host has an unregistered key), a CA key a type rule matched
+but will not remove, or a key nobody named: not in the registry and under no
+rule (`--ignore-unknown` leaves those out). Then `check` prints one line per
+finding and a summary, and exits 4; 3 means nothing was found but some hosts
+were unreachable. It needs no `verify_identity` and never writes.
+
+`check --json` and `plan --json` print the same document: per host its
+`changes` (path, user, action, line, fingerprint, type, name, detail), the
+`unknown` keys, `notes`, `blocked` or `error`, plus a `summary` with the
+counts.
 
 ## Rolling out new keys: `grant`
 
