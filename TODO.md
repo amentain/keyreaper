@@ -31,10 +31,15 @@ in the README under [Not yet](README.md#not-yet).
 
 ## Engineering
 
-* **Release binaries** (linux/darwin/freebsd) built from a tag, with the
-  version taken from the tag; `0.1.0-dev` is hardcoded now. CI already runs
-  gofmt, vet and tests on pull requests and cross-compiles, but publishes
-  nothing.
+* **Release build in CI.** A workflow that runs on a version tag, builds the
+  binaries (linux/darwin/freebsd) with the version taken from the tag
+  (`0.1.0-dev` is hardcoded now) and publishes them with checksums as a
+  GitHub release. CI already runs gofmt, vet and tests on pull requests and
+  cross-compiles, but publishes nothing.
+* **Updating from GitHub releases.** `keyreaper update` (name open): look up
+  the latest release, download the binary for this OS/arch, verify its
+  checksum and replace the running binary; `--check` only reports whether a
+  newer version exists. Depends on the release build above.
 * **Tests for packages that have none**: `registry`, `inventory`, `report`,
   `state`. First of all `ssh_config` parsing with `Include`, and parsing of
   GitHub/GitLab keys.
