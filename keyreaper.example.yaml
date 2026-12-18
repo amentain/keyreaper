@@ -65,3 +65,10 @@ grant:                               # roll keys out: add them on every host of 
 # allowlist:                         # strict hosts: every key that is not in the registry is reaped
 #   groups: [db]                     # inventory.groups names...
 #   hosts: ["bastion-*"]             # ...and/or host globs; everywhere else unknown keys are left alone
+
+hostkeys:                            # sshd host keys, for "keyreaper hostkeys plan/apply"
+  retire:                            # removed from every host
+    - type: ssh-dss
+    - type: rsa
+      max_bits: 3071
+  ensure: [ed25519]                  # generated where missing (ed25519, rsa, ecdsa)

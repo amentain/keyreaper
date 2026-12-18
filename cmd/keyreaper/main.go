@@ -53,6 +53,9 @@ Fleet:
                       every host it changed
   prune               remove old authorized_keys backups that apply left
                       on the hosts
+  hostkeys [plan|apply|rollback <host>]
+                      sshd host keys: show them, retire weak ones or
+                      generate new ones, and keep known_hosts in step
 
 Other:
   update              replace this binary with the latest release from
@@ -127,6 +130,7 @@ var commands = map[string]func(context.Context, []string) (int, error){
 	"apply":    func(ctx context.Context, a []string) (int, error) { return cmdPlanApply(ctx, a, true) },
 	"rollback": cmdRollback,
 	"prune":    cmdPrune,
+	"hostkeys": cmdHostkeys,
 	"whois":    func(ctx context.Context, a []string) (int, error) { return 0, cmdWhois(ctx, a) },
 	"sow":      func(ctx context.Context, a []string) (int, error) { return 0, cmdSow(ctx, a) },
 	"update":   func(ctx context.Context, a []string) (int, error) { return 0, cmdUpdate(ctx, a) },
