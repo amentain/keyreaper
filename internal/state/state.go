@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 )
 
 func Dir() string {
@@ -121,6 +122,33 @@ func LoadJournal(host, ts string) (*Journal, error) {
 	}
 	var j Journal
 	return &j, readJSON(filepath.Join(dir, ts+".json"), &j)
+}
+
+// JournalRuns lists the journaled applies of every host: host name to
+// timestamps, oldest first. The name is the one apply wrote into the
+// journal (the directory name is a sanitized copy of it).
+func JournalRuns() (map[string][]string, error) {
+	m, err := filepath.Glob(filepath.Join(Dir(), "journal", "*", "*.json"))
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(m)
+	byDir := map[string][]string{}
+	for _, p := range m {
+		byDir[filepath.Dir(p)] = append(byDir[filepath.Dir(p)], strings.TrimSuffix(filepath.Base(p), ".json"))
+	}
+	runs := map[string][]string{}
+	for dir, ts := range byDir {
+		var j Journal
+		if err := readJSON(filepath.Join(dir, ts[len(ts)-1]+".json"), &j); err != nil {
+			return nil, err
+		}
+		if j.Host == "" {
+			j.Host = filepath.Base(dir)
+		}
+		runs[j.Host] = append(runs[j.Host], ts...)
+	}
+	return runs, nil
 }
 
 func writeJSON(p string, v any) error {

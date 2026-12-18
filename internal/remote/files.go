@@ -70,7 +70,7 @@ if [ -z "$AKF" ]; then
 fi
 [ "$AKC" = none ] && AKC=
 echo "@@$N META os $(uname -s)"
-echo "@@$N META login ${SUDO_USER:-$(id -un)}"
+echo "@@$N META login ${SUDO_USER:-${DOAS_USER:-$(id -un)}}"
 echo "@@$N META akf $AKF"
 echo "@@$N META akfsrc $SRC"
 echo "@@$N META akc $AKC"
