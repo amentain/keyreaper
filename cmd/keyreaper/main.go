@@ -46,6 +46,8 @@ Fleet:
   apply               change authorized_keys: backup, login test,
                       automatic rollback
   rollback <host>     restore the files changed by an apply on <host>
+  prune               remove old authorized_keys backups that apply left
+                      on the hosts
 
 Other:
   version             print the version
@@ -114,6 +116,7 @@ var commands = map[string]func(context.Context, []string) (int, error){
 	"plan":     func(ctx context.Context, a []string) (int, error) { return cmdPlanApply(ctx, a, false) },
 	"apply":    func(ctx context.Context, a []string) (int, error) { return cmdPlanApply(ctx, a, true) },
 	"rollback": func(ctx context.Context, a []string) (int, error) { return 0, cmdRollback(ctx, a) },
+	"prune":    cmdPrune,
 	"whois":    func(ctx context.Context, a []string) (int, error) { return 0, cmdWhois(ctx, a) },
 	"sow":      func(ctx context.Context, a []string) (int, error) { return 0, cmdSow(ctx, a) },
 }
@@ -900,6 +903,26 @@ func cmdRollback(ctx context.Context, args []string) error {
 			return errors.New(strings.Join(errs, "; "))
 		}
 		return nil
+	}
+	return rollbackFiles(ctx, r, j)
+}
+
+// rollbackFiles undoes a journaled apply on a POSIX host. It first checks
+// that every backup is still there (prune may have removed old ones), so
+// a rollback never stops halfway with some files restored.
+func rollbackFiles(ctx context.Context, r remote.Runner, j *state.Journal) error {
+	var backups []string
+	for _, e := range j.Files {
+		if !e.Created {
+			backups = append(backups, e.Backup)
+		}
+	}
+	missing, err := remote.MissingBackups(ctx, r, backups)
+	if err != nil {
+		return err
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("nothing restored: backup %s is not on the host any more (removed by prune?)", strings.Join(missing, ", "))
 	}
 	for i := len(j.Files) - 1; i >= 0; i-- {
 		e := j.Files[i]

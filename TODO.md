@@ -22,8 +22,9 @@ in the README under [Not yet](README.md#not-yet).
 
 * **`rollback` for several hosts**: `--group`, `--limit`, `--all`, undoing the
   last apply. Today a bad run over 40 hosts is rolled back one host at a time.
-* **Pruning backups.** `authorized_keys.keyreaper.*` pile up on the hosts
-  forever. `keyreaper prune --keep 3` or `--older 30d`.
+* ~~**Pruning backups.** `authorized_keys.keyreaper.*` pile up on the hosts
+  forever. `keyreaper prune --keep 3` or `--older 30d`.~~ Done: `keyreaper
+  prune`.
 * **Temporary access in `grant`**: `expires: 2027-01-31` through OpenSSH's
   `expiry-time=` option. RouterOS and dropbear hosts are blocked, the way a
   grant with options blocks RouterOS now.
