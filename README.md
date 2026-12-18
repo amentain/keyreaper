@@ -50,7 +50,8 @@ keyreaper apply                               # asks you to type "reap"; --yes t
 keyreaper rollback lb-01                      # undo the last apply on a host
 ```
 
-Common flags: `-c FILE`, `--limit 'web-*,lb-*'`, `-j 16`, `--offline` (skip
+Common flags: `-c FILE`, `--limit 'web-*,lb-*'`, `--group web` (hosts of
+`inventory.groups`), `-j 16`, `--offline` (skip
 GitHub/GitLab), `--local` (run against this machine, for testing).
 `keyreaper help <command>` (or `<command> -h`) explains a command in full:
 what it reads and changes, its flags, examples and exit codes.
@@ -91,7 +92,8 @@ keeping its comments:
   (say a deploy key), it is left alone and `sow` tells you so.
 
 Only hosts and users where the old key is authorized get the new one —
-`replace` swaps in place, it does not spread keys around.
+`replace` swaps in place, it does not spread keys around. To put a key on
+hosts where it is not yet, use a [`grant`](#rolling-out-new-keys-grant) rule.
 
 The result must load and compile before it replaces the config; the previous
 file is kept as `config.yml.bak`. Running `sow` again changes nothing, so it
@@ -126,6 +128,51 @@ Flags: `-n` dry run, `-t ed25519|ed25519-sk|ecdsa-sk`, `-C COMMENT`,
   A `new` key that a `reap` rule would remove (its `except` honoured) is a
   config error too.
 
+## Rolling out new keys: `grant`
+
+Name groups of hosts in the inventory and give them keys:
+
+```yaml
+inventory:
+  sources:
+    - file: hosts.txt
+  groups:                       # globs over the hosts the sources list
+    web: ["web-*", lb-01]
+    db: ["db-*"]
+
+grant:
+  - name: ops-web
+    keys: [alice-laptop, "ssh-ed25519 AAAA... deploy@ci"]
+    groups: [web]               # and/or hosts: ["cache-*"]
+    users: [deploy]             # default: the user keyreaper logs in as
+    options: 'from="10.0.0.0/8"'
+```
+
+```sh
+keyreaper plan --group web      # what would be added where
+keyreaper apply --group web
+```
+
+* `keys` take key lines or registry names, like `replace.new` (a name must
+  stand for whole keys, not just a fingerprint).
+* A key is added at the end of the user's first authorized_keys file,
+  unless one of the user's files already has it (with whatever options):
+  running `apply` again adds nothing.
+* A user with no key file at all gets one where sshd looks first
+  (`AuthorizedKeysFile`), owned by the user, mode 600; a missing `~/.ssh`
+  is created with mode 700. `rollback` removes such a file again (unless
+  it was changed since), and the directory if it is empty.
+* A user missing on a host is noted in `plan` and skipped: groups can be
+  mixed.
+* Groups pick from the inventory, they do not add hosts to it; an entry
+  matching no host is warned about. `--group web,db` limits any command
+  to those groups (with `--limit`, to hosts in both).
+* A grant key that a `reap` rule would remove, or that is an `old` key of
+  a `replace` rule, is a config error.
+* On RouterOS the keys go to `/user ssh-keys` of each user (the usual add,
+  then login test). RouterOS cannot restrict a key, so a grant with
+  `options` blocks such a host instead of granting more than you asked.
+
 ## Safety model
 
 1. **Discovery is honest.** `AuthorizedKeysFile` comes from `sshd -T`
@@ -142,7 +189,9 @@ Flags: `-n` dry run, `-t ed25519|ed25519-sk|ecdsa-sk`, `-C COMMENT`,
    during the scan (refuses if it changed meanwhile), backed up as
    `authorized_keys.keyreaper.<UTC timestamp>`, written to a temp file with the
    original owner and mode, `mv`ed into place, `restorecon`ed if SELinux is
-   around. A journal is written locally after every file.
+   around. A journal is written locally after every file. A file that a
+   `grant` creates has nothing to back up: it must still not exist, and
+   undo removes it.
 5. **Login test and auto-rollback.** `apply` first checks that ssh can use
    `verify_identity` without asking (in ssh-agent, or no passphrase) and
    refuses otherwise, since every host's login test would fail. The change

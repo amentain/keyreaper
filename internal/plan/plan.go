@@ -18,7 +18,7 @@ const (
 	Keep      Action = "keep"
 	Reap      Action = "reap"
 	Replace   Action = "replace" // old key removed in favour of new ones
-	Add       Action = "add"     // new key inserted by a replace rule
+	Add       Action = "add"     // new key inserted by a replace or grant rule
 	Protected Action = "protected"
 	Unknown   Action = "unknown"
 )
@@ -44,6 +44,7 @@ type replaceRule struct {
 type Rules struct {
 	reap    []reapRule
 	replace []replaceRule
+	grants  []Grant
 	reg     *registry.Registry
 }
 
@@ -110,6 +111,7 @@ func Compile(cfg *config.Config, reg *registry.Registry) (*Rules, error) {
 		}
 		r.replace = append(r.replace, rr)
 	}
+	errs = append(errs, r.compileGrants(cfg)...)
 	return r, errors.Join(errs...)
 }
 

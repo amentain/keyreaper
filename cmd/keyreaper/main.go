@@ -121,6 +121,7 @@ var commands = map[string]func(context.Context, []string) (int, error){
 type common struct {
 	cfgPath  string
 	limit    string
+	group    string
 	parallel int
 	offline  bool
 	local    bool
@@ -140,6 +141,9 @@ func commonFlags(name string, only ...string) (*flag.FlagSet, *common) {
 		}},
 		{"limit", func() {
 			fs.StringVar(&c.limit, "limit", "", "only hosts matching these comma-separated `GLOBS`, e.g. 'web-*,lb-01'")
+		}},
+		{"group", func() {
+			fs.StringVar(&c.group, "group", "", "only hosts of these comma-separated inventory.groups `NAMES` (with --limit: hosts in both)")
 		}},
 		{"j", func() {
 			fs.IntVar(&c.parallel, "j", 0, "talk to `N` hosts at once (default: inventory.parallel, else 8)")
@@ -224,11 +228,21 @@ func newApp(ctx context.Context, c *common, needVerify bool) (*app, error) {
 		if err != nil {
 			return nil, err
 		}
+		for _, w := range inventory.CheckGroups(hosts, cfg.Inventory.Groups) {
+			fmt.Fprintln(os.Stderr, "warning:", w)
+		}
 		if c.limit != "" {
 			hosts = inventory.Filter(hosts, strings.Split(c.limit, ","))
 		}
+		if c.group != "" {
+			pats, err := inventory.GroupPatterns(cfg.Inventory.Groups, strings.Split(c.group, ","))
+			if err != nil {
+				return nil, err
+			}
+			hosts = inventory.Filter(hosts, pats)
+		}
 		if len(hosts) == 0 {
-			return nil, errors.New("no hosts (check inventory.sources and --limit)")
+			return nil, errors.New("no hosts (check inventory.sources, --limit and --group)")
 		}
 		a.hosts = hosts
 		if a.ctlDir, err = remote.NewControlDir(); err != nil {
@@ -488,25 +502,66 @@ func (a *app) planHost(f fetched) hostPlan {
 		for _, w := range p.Warnings {
 			hp.notes = append(hp.notes, file.Path+": "+w)
 		}
-		fp := filePlan{file: file, plan: p}
-		all = append(all, fp)
-		if p.Changed() {
+		all = append(all, filePlan{file: file, plan: p})
+	}
+	grants := a.rules.Grants(f.host)
+	if f.data.Platform != remote.RouterOS {
+		all = a.planGrants(&hp, grants, all)
+	}
+	for _, fp := range all {
+		if fp.plan.Changed() {
 			hp.files = append(hp.files, fp)
-			if file.Immutable() {
-				hp.blocked = fmt.Sprintf("%s is immutable (flags %s); clear the flag yourself if you really mean it", file.Path, file.Flags)
+			if fp.file.Immutable() {
+				hp.blocked = fmt.Sprintf("%s is immutable (flags %s); clear the flag yourself if you really mean it", fp.file.Path, fp.file.Flags)
 			}
 		}
 	}
-	allROS := a.planROS(&hp)
+	allROS := a.planROS(&hp, grants)
 	if hp.blocked == "" && hp.changes() {
 		hp.blocked, hp.notes = a.lockoutGuard(f.data, all, allROS, hp.notes)
 	}
 	return hp
 }
 
-// planROS plans every RouterOS user's keys, fills hp.ros with those that
-// change and returns all of them (for the lockout guard).
-func (a *app) planROS(hp *hostPlan) []rosPlan {
+// grantUsers is who a grant gives keys to on a host.
+func grantUsers(g plan.Grant, d *remote.HostData) []string {
+	if len(g.Users) > 0 {
+		return g.Users
+	}
+	return []string{d.LoginUser}
+}
+
+// planGrants adds the keys of the host's grant rules to the file plans:
+// a key goes to the user's first authorized_keys file unless one of the
+// user's files already has it. A user with no file at all gets a new one
+// where sshd looks first.
+func (a *app) planGrants(hp *hostPlan, grants []plan.Grant, all []filePlan) []filePlan {
+	for _, g := range grants {
+		for _, u := range grantUsers(g, hp.data) {
+			target := slices.IndexFunc(all, func(f filePlan) bool { return f.file.User == u })
+			if target < 0 {
+				i := slices.IndexFunc(hp.data.NoFile, func(f remote.File) bool { return f.User == u })
+				if i < 0 {
+					hp.notes = append(hp.notes, fmt.Sprintf("grant %s: no user %s here (or no home directory), skipped", g.Rule, u))
+					continue
+				}
+				all = append(all, filePlan{file: hp.data.NoFile[i]})
+				target = len(all) - 1
+			}
+			for i, k := range g.Keys {
+				has := slices.ContainsFunc(all, func(f filePlan) bool { return f.file.User == u && f.plan.ContainsFP(k.SHA256()) })
+				if !has {
+					a.rules.GrantFile(&all[target].plan, g, i)
+				}
+			}
+		}
+	}
+	return all
+}
+
+// planROS plans every RouterOS user's keys, grants included, fills hp.ros
+// with those that change and returns all of them (for the lockout guard).
+func (a *app) planROS(hp *hostPlan, grants []plan.Grant) []rosPlan {
 	var users []string
 	byUser := map[string][]remote.ROSKey{}
 	for _, k := range hp.data.ROSKeys {
@@ -515,15 +570,46 @@ func (a *app) planROS(hp *hostPlan) []rosPlan {
 		}
 		byUser[k.User] = append(byUser[k.User], k)
 	}
+	pubs := func(keys []remote.ROSKey) []*sshkey.Key {
+		pks := make([]*sshkey.Key, len(keys))
+		for i, k := range keys {
+			pks[i] = k.Key()
+		}
+		return pks
+	}
 	var all []rosPlan
 	for _, u := range users {
 		rp := rosPlan{user: u, keys: byUser[u]}
-		pks := make([]*sshkey.Key, len(rp.keys))
-		for i, k := range rp.keys {
-			pks[i] = k.Key()
-		}
-		rp.plan = a.rules.Set(pks)
+		rp.plan = a.rules.Set(pubs(rp.keys))
 		all = append(all, rp)
+	}
+	if hp.data.Platform == remote.RouterOS {
+		for _, g := range grants {
+			if g.Options != "" {
+				if hp.blocked == "" {
+					hp.blocked = fmt.Sprintf("grant %s restricts its keys with options (%s), which RouterOS cannot do", g.Rule, g.Options)
+				}
+				continue
+			}
+			for _, u := range grantUsers(g, hp.data) {
+				t := slices.IndexFunc(all, func(r rosPlan) bool { return r.user == u })
+				if t < 0 {
+					// No keys yet; if the user does not exist, the device
+					// refuses the key and the host is rolled back.
+					all = append(all, rosPlan{user: u})
+					t = len(all) - 1
+				}
+				for i, k := range g.Keys {
+					if !all[t].plan.Keeps(pubs(all[t].keys), k.SHA256()) {
+						a.rules.GrantSet(&all[t].plan, g, i)
+					}
+				}
+			}
+		}
+	}
+	for _, rp := range all {
+		u := rp.user
+		pks := pubs(rp.keys)
 		if !rp.plan.Changed() {
 			continue
 		}
@@ -602,7 +688,11 @@ func printPlan(hp hostPlan) {
 		}
 	}
 	for _, f := range hp.files {
-		printChanges(f.file.Path, f.file.User, f.plan.Changes)
+		where := f.file.Path
+		if f.file.Missing {
+			where += " (new file)"
+		}
+		printChanges(where, f.file.User, f.plan.Changes)
 	}
 	for _, r := range hp.ros {
 		printChanges(remote.ROSKeysPath, r.user, r.plan.Changes)
@@ -719,7 +809,7 @@ func (a *app) applyHost(ctx context.Context, hp hostPlan, ts string) string {
 		var errs []string
 		for i := len(j.Files) - 1; i >= 0; i-- {
 			e := j.Files[i]
-			if err := remote.Restore(context.WithoutCancel(ctx), hp.r, e.Path, e.Backup); err != nil {
+			if err := undoFile(context.WithoutCancel(ctx), hp.r, e); err != nil {
 				errs = append(errs, e.Path+": "+err.Error())
 			}
 		}
@@ -729,6 +819,18 @@ func (a *app) applyHost(ctx context.Context, hp hostPlan, ts string) string {
 		return "rolled back"
 	}
 	for _, f := range hp.files {
+		if f.file.Missing {
+			dir, hash, err := remote.CreateFile(ctx, hp.r, f.file, f.plan.New)
+			// Journal even a failed create: a directory may have been made.
+			j.Files = append(j.Files, state.JournalEntry{Path: f.file.Path, Created: true, Hash: hash, CreatedDir: dir})
+			if err != nil {
+				return fmt.Sprintf("create %s failed: %v; %s", f.file.Path, err, undo())
+			}
+			if err := state.SaveJournal(j); err != nil {
+				return fmt.Sprintf("cannot save journal: %v; %s", err, undo())
+			}
+			continue
+		}
 		bak, err := remote.WriteFile(ctx, hp.r, f.file, f.plan.New, ts)
 		if err != nil {
 			return fmt.Sprintf("write %s failed: %v; %s", f.file.Path, err, undo())
@@ -742,6 +844,15 @@ func (a *app) applyHost(ctx context.Context, hp hostPlan, ts string) string {
 		return fmt.Sprintf("login test failed (%v); %s", err, undo())
 	}
 	return fmt.Sprintf("ok, %d files changed, backups *.keyreaper.%s", len(j.Files), ts)
+}
+
+// undoFile reverts one journaled file: restores the backup, or removes a
+// file that apply created.
+func undoFile(ctx context.Context, r remote.Runner, e state.JournalEntry) error {
+	if e.Created {
+		return remote.RemoveCreated(ctx, r, e.Path, e.Hash, e.CreatedDir)
+	}
+	return remote.Restore(ctx, r, e.Path, e.Backup)
 }
 
 // ---------------------------------------------------------------- rollback
@@ -792,10 +903,14 @@ func cmdRollback(ctx context.Context, args []string) error {
 	}
 	for i := len(j.Files) - 1; i >= 0; i-- {
 		e := j.Files[i]
-		if err := remote.Restore(ctx, r, e.Path, e.Backup); err != nil {
+		if err := undoFile(ctx, r, e); err != nil {
 			return fmt.Errorf("%s: %w", e.Path, err)
 		}
-		fmt.Printf("restored %s from %s\n", e.Path, e.Backup)
+		if e.Created {
+			fmt.Printf("removed %s (created by apply)\n", e.Path)
+		} else {
+			fmt.Printf("restored %s from %s\n", e.Path, e.Backup)
+		}
 	}
 	return nil
 }

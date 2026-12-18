@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"sort"
 	"strings"
 
 	"github.com/amentain/keyreaper/internal/config"
@@ -133,4 +134,37 @@ func Filter(hosts, patterns []string) []string {
 		}
 	}
 	return out
+}
+
+// GroupPatterns returns the host globs of the named groups.
+func GroupPatterns(groups map[string][]string, names []string) ([]string, error) {
+	var out []string
+	for _, n := range names {
+		n = strings.TrimSpace(n)
+		pats, ok := groups[n]
+		if !ok {
+			return nil, fmt.Errorf("unknown group %q (not in inventory.groups)", n)
+		}
+		out = append(out, pats...)
+	}
+	return out, nil
+}
+
+// CheckGroups warns about group entries that match no inventory host:
+// groups select from the inventory, they do not add hosts to it.
+func CheckGroups(hosts []string, groups map[string][]string) []string {
+	var names []string
+	for n := range groups {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	var warns []string
+	for _, n := range names {
+		for _, p := range groups[n] {
+			if len(Filter(hosts, []string{p})) == 0 {
+				warns = append(warns, fmt.Sprintf("inventory.groups.%s: %q matches no inventory host (groups pick from inventory.sources)", n, p))
+			}
+		}
+	}
+	return warns
 }

@@ -144,6 +144,18 @@ func Build(ctx context.Context, cfg *config.Config, opt BuildOptions) (*Registry
 			}
 		}
 	}
+	// So are the key lines of grant rules.
+	for i, g := range cfg.Grant {
+		for _, n := range g.Keys {
+			if pk, err := sshkey.ParseAuthorizedKey(n); err == nil {
+				name := pk.Comment
+				if name == "" {
+					name = g.Label(i) + ":key"
+				}
+				warn(r.Add(name, "grant:"+g.Label(i), pk, ""))
+			}
+		}
+	}
 	for _, pattern := range cfg.Registry.Local {
 		files, err := filepath.Glob(pattern)
 		if err != nil {

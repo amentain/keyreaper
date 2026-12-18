@@ -38,6 +38,7 @@ Nothing is changed on the hosts. The result is saved to
 Examples:
   keyreaper scan
   keyreaper scan --limit 'db-*' --offline
+  keyreaper scan --group web
   keyreaper scan --json | jq '.keys[] | select(.status=="reap")'
 
 Exit status: 0 ok, 1 some hosts could not be scanned.`,
@@ -49,8 +50,15 @@ written. Each change is marked:
 
   -  key removed and replaced by the keys marked +
   +  new key added by a replace rule (options of the old line kept)
+     or by a grant rule (its options)
   ✗  key reaped
   !  CA key that a type rule matched: reported, not removed
+
+A grant rule adds its keys on the hosts of its groups (inventory.groups)
+and hosts globs, for its users (default: the login user), unless one of
+the user's key files already has the key. A user with no key file gets a
+new one where sshd looks first, shown as "(new file)". Users missing on
+a host are noted and skipped.
 
 Notes (!) explain anything keyreaper cannot see or will not touch. A host
 is BLOCKED when the change would remove the key keyreaper logs in with
@@ -60,6 +68,7 @@ blocked hosts.
 Examples:
   keyreaper plan
   keyreaper plan --limit 'web-*'
+  keyreaper plan --group web,lb
 
 Exit status: 0 ok, 1 error (config, inventory), 3 some hosts blocked or
 unreachable.`,
@@ -72,12 +81,15 @@ Compute the same plan as "keyreaper plan", print it, ask you to type
   1. every file is checked against what the scan read (a file changed in
      the meantime is refused), backed up next to itself as
      <file>.keyreaper.<UTC timestamp>, and replaced atomically with the
-     original owner and mode;
+     original owner and mode. A new file (grant for a user without one)
+     is created owned by the user, mode 600; a missing ~/.ssh is made
+     with mode 700;
   2. a journal of the changed files is saved locally after each file
      (~/.local/state/keyreaper/journal/<host>/), for rollback;
   3. keyreaper logs in again on a fresh connection with verify_identity
      (and "sudo -n true" with inventory.sudo). If that fails, every file
-     on the host is restored through the connection still open.
+     on the host is restored through the connection still open, and
+     files apply created are removed.
 
 The login test runs ssh in batch mode, so verify_identity must work
 without a prompt: loaded in ssh-agent (ssh-add), or without passphrase.
@@ -94,6 +106,7 @@ are not touched.
 Examples:
   keyreaper apply
   keyreaper apply --limit lb-01 --yes
+  keyreaper apply --group web          # roll out grant rules to one group
 
 Exit status: 0 ok, 1 error or aborted, 3 some hosts not changed (failed,
 rolled back, blocked or unreachable).`,
@@ -101,7 +114,8 @@ rolled back, blocked or unreachable).`,
 	"rollback": `Usage: keyreaper rollback [flags] <host>
 
 Restore the files changed by an apply on <host> from the backups that
-apply left there, newest change first. On RouterOS: remove the keys apply
+apply left there, newest change first; a file apply created is removed
+(refused if it changed since). On RouterOS: remove the keys apply
 added and put back the ones it removed. <host> is the name as shown by
 scan/plan/apply. By default the latest apply is undone; --ts picks an
 earlier one (the journal file names in
