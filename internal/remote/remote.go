@@ -32,9 +32,11 @@ type SSH struct {
 	Identity       string
 	VerifyIdentity string
 	Sudo           bool
-	ExtraOpts      []string
-	ControlDir     string
-	// RouterOS is set once the host turns out to be MikroTik: no sh, no sudo.
+	// Doas: become root with "doas -n" (OpenBSD, FreeBSD); wins over Sudo.
+	Doas       bool
+	ExtraOpts  []string
+	ControlDir string
+	// RouterOS is set once the host turns out to be MikroTik: no sh, no sudo or doas.
 	RouterOS bool
 }
 
@@ -61,16 +63,25 @@ func (s *SSH) baseArgs(master bool) []string {
 	return a
 }
 
+// become is the command prefix that makes a non-root login root, without
+// ever asking for a password.
+func (s *SSH) become() []string {
+	switch {
+	case s.Doas:
+		return []string{"doas", "-n"}
+	case s.Sudo:
+		return []string{"sudo", "-n"}
+	}
+	return nil
+}
+
 func (s *SSH) Run(ctx context.Context, script string) ([]byte, error) {
 	args := s.baseArgs(true)
 	if s.Identity != "" {
 		args = append(args, "-o", "IdentitiesOnly=yes", "-i", s.Identity)
 	}
 	args = append(args, "--", s.Dest)
-	if s.Sudo {
-		args = append(args, "sudo", "-n")
-	}
-	args = append(args, "sh", "-s")
+	args = append(append(args, s.become()...), "sh", "-s")
 	return run(ctx, "ssh", args, script)
 }
 
@@ -88,11 +99,7 @@ func (s *SSH) VerifyFresh(ctx context.Context) error {
 		}
 		return err
 	}
-	if s.Sudo {
-		args = append(args, "sudo", "-n", "true")
-	} else {
-		args = append(args, "true")
-	}
+	args = append(append(args, s.become()...), "true")
 	_, err := run(ctx, "ssh", args, "")
 	return err
 }

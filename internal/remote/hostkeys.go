@@ -36,7 +36,7 @@ type HostKeys struct {
 }
 
 // ErrNoSSHD: the host has no OpenSSH sshd that answers sshd -T.
-var ErrNoSSHD = errors.New("no OpenSSH sshd to ask (dropbear? or not root: set inventory.sudo)")
+var ErrNoSSHD = errors.New("no OpenSSH sshd to ask (dropbear? or not root: set inventory.sudo or inventory.doas)")
 
 // ErrHostKeysUntouched: CommitHostKeys refused before changing anything.
 var ErrHostKeysUntouched = errors.New("host keys not touched")
@@ -454,11 +454,7 @@ func (s *SSH) VerifyHostKey(ctx context.Context, knownHosts, algos string) error
 		args = append(args, "-o", "IdentitiesOnly=yes", "-i", s.VerifyIdentity)
 	}
 	args = append(args, "--", s.Dest)
-	if s.Sudo {
-		args = append(args, "sudo", "-n", "true")
-	} else {
-		args = append(args, "true")
-	}
+	args = append(append(args, s.become()...), "true")
 	_, err = run(ctx, "ssh", args, "")
 	return err
 }

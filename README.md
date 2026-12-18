@@ -64,6 +64,7 @@ keyreaper whois SHA256:abc...                 # or a registry name, or a .pub fi
 keyreaper plan                                # per-host diff, nothing is written
 keyreaper apply                               # asks you to type "reap"; --yes to skip
 keyreaper rollback lb-01                      # undo the last apply on a host
+keyreaper rollback --all                      # ...or on every host it changed; asks you to type "rollback"
 keyreaper prune --keep 3                      # remove old backups from the hosts; asks you to type "prune"
 keyreaper check                               # cron/CI: silent and 0 while the fleet stays clean
 keyreaper hostkeys                            # sshd host keys and your known_hosts, see "Host keys"
@@ -86,6 +87,24 @@ the plan.
 | last scan | `~/.local/state/keyreaper/last-scan.json` (`$XDG_STATE_HOME`, `$KEYREAPER_STATE` honoured) |
 | apply journals (for `rollback`) | `~/.local/state/keyreaper/journal/<host>/<timestamp>.json` |
 | backups on the hosts | `authorized_keys.keyreaper.<UTC timestamp>` next to each changed file; `prune` removes old ones |
+
+### Undoing an apply: `rollback`
+
+```sh
+keyreaper rollback lb-01                 # the last apply on one host
+keyreaper rollback --all -n              # the last apply, all hosts it changed: show only
+keyreaper rollback --all                 # ...and undo it
+keyreaper rollback --group web           # the last apply that changed a host of the group
+keyreaper rollback --limit 'web-*,lb-01' --ts 20261203T101500Z
+```
+
+One `apply` run writes journals with the same timestamp on every host it
+changes. `--all`, `--group` and `--limit` pick the latest run among the
+selected hosts (or the one named by `--ts`) and undo it on each of those
+hosts that it changed, in parallel (`-j`). The hosts come from the journals
+on this machine, not from the inventory, so a run made by another operator
+is not known here. A host that fails does not stop the others; the exit
+status is then 3.
 
 ### Old backups: `prune`
 
@@ -206,7 +225,7 @@ unused. A `cert-authority` line matched by `unused_days` alone is reported,
 not removed. What the logs cannot show: a gap in the middle of them, and
 logins through another sshd or `AuthorizedKeysCommand`. dropbear and
 RouterOS hosts have no such history and are never touched by these rules.
-Reading the logs needs root (or `sudo: true`).
+Reading the logs needs root (or `sudo: true`, `doas`).
 
 ## Strict hosts: `allowlist`
 
@@ -253,6 +272,29 @@ were unreachable. It needs no `verify_identity` and never writes.
 `changes` (path, user, action, line, fingerprint, type, name, detail), the
 `unknown` keys, `notes`, `blocked` or `error`, plus a `summary` with the
 counts.
+
+## Non-root logins: `sudo` and `doas`
+
+keyreaper reads every user's keys, so it has to be root on the host. Log in
+as root, or as another user and let it become root:
+
+```yaml
+inventory:
+  user: keyreaper
+  sudo: true            # "sudo -n sh" on every host...
+  doas: ["bsd-*", fw]   # ...but "doas -n sh" on these (globs); ["*"] = everywhere
+```
+
+Both run without a terminal and never ask for a password, so the login
+needs a rule without one. For doas (OpenBSD, FreeBSD's `security/doas`)
+that is a line in `doas.conf`:
+
+```
+permit nopass keyreaper as root
+```
+
+`persist` does not help here: it needs a terminal. `doas` hosts ignore
+`sudo: true`; without it, only the `doas` hosts become root.
 
 ## Rolling out new keys: `grant`
 
@@ -343,7 +385,7 @@ For each host, `apply`:
 A host is blocked rather than left without host keys, and when sshd uses
 `HostCertificate` or its explicit `HostKey` lines have no place for a new
 type: keyreaper never edits `sshd_config`. Linux and FreeBSD with OpenSSH
-only; reading host keys needs root or `inventory.sudo`.
+only; reading host keys needs root, `inventory.sudo` or `inventory.doas`.
 
 Only your own `known_hosts` is edited (the files `ssh -G <host>` names).
 Other people and machines will see "host identification has changed": warn
@@ -376,7 +418,7 @@ as the originals) and stay until you remove them.
    refuses otherwise, since every host's login test would fail. The change
    is made through a ControlMaster session that stays open; afterwards
    keyreaper logs in on a *fresh* connection with `verify_identity` (and `sudo -n true` when
-   `sudo: true`). If that fails, every file on the host is restored through
+   `sudo: true`, `doas -n true` on `doas` hosts). If that fails, every file on the host is restored through
    the still-open session.
 6. **FreeBSD `schg`/`uchg`** files block the host; keyreaper never clears
    flags.
@@ -423,7 +465,7 @@ RouterOS is different enough to know about:
   login back on.
 * `rollback <host>` does the same undo from the journal.
 * Commands go as the ssh command line on connections of their own (RouterOS
-  does not read stdin scripts); `sudo` is ignored there.
+  does not read stdin scripts); `sudo` and `doas` are ignored there.
 
 ## Releasing
 
@@ -442,7 +484,6 @@ Planned features are listed in [TODO.md](TODO.md).
   host keys in `/etc/ssh` are not pruned; dropbear and RouterOS host keys
   are not handled.
 * Linux `chattr +i` is detected only when the write fails (then rolled back).
-* `doas` instead of `sudo` for non-root logins (FreeBSD/OpenBSD).
 * RouterOS: reading keys, the `add key=` syntax and error messages are
   checked against a real 7.25.2; a full add/remove cycle only against a
   simulated device.

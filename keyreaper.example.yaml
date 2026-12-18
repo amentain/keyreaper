@@ -9,6 +9,7 @@ inventory:
   identity: ~/.ssh/id_rsa_old        # key keyreaper logs in with (empty = ssh-agent / defaults)
   verify_identity: ~/.ssh/id_ed25519 # key that must still work AFTER the change (default: identity)
   sudo: false                        # true = run remote scripts via "sudo -n" (non-root logins)
+  doas: []                           # hosts (globs) where "doas -n" is used instead, e.g. ["bsd-*"]; ["*"] = all
   parallel: 8
   ssh_options: []                    # extra "-o" options, e.g. ["ProxyJump=bastion"]
   routeros: []                       # MikroTik hosts (globs), e.g. ["mt-*"]; others are detected

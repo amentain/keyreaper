@@ -133,7 +133,7 @@ func TestPruneKeepsRollbackWorking(t *testing.T) {
 	}
 
 	// Rollback of the pruned apply restores nothing and says why.
-	if err := rollbackFiles(ctx, r, old); err == nil || !strings.Contains(err.Error(), "prune") {
+	if _, err := rollbackFiles(ctx, r, old); err == nil || !strings.Contains(err.Error(), "prune") {
 		t.Fatalf("rollback of a pruned apply: %v", err)
 	}
 	if data, _ := os.ReadFile(file); string(data) != "current\n" {
@@ -144,7 +144,7 @@ func TestPruneKeepsRollbackWorking(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := rollbackFiles(ctx, r, j); err != nil {
+	if _, err := rollbackFiles(ctx, r, j); err != nil {
 		t.Fatal(err)
 	}
 	if data, _ := os.ReadFile(file); string(data) != ts[1]+"\n" {
