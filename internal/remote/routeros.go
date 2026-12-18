@@ -72,13 +72,13 @@ func (s *SSH) Exec(ctx context.Context, cmd string) ([]byte, error) {
 	if s.Identity != "" {
 		args = append(args, "-o", "IdentitiesOnly=yes", "-i", s.Identity)
 	}
-	args = append(args, s.Dest, cmd)
+	args = append(args, "--", s.Dest, cmd)
 	return run(ctx, "ssh", args, "")
 }
 
 // LoginName is the user ssh logs in as, per ssh -G (ssh_config applied).
 func (s *SSH) LoginName(ctx context.Context) string {
-	args := append(s.baseArgs(false), "-G", s.Dest)
+	args := append(s.baseArgs(false), "-G", "--", s.Dest)
 	out, err := run(ctx, "ssh", args, "")
 	if err != nil {
 		return s.User

@@ -66,7 +66,7 @@ func (s *SSH) Run(ctx context.Context, script string) ([]byte, error) {
 	if s.Identity != "" {
 		args = append(args, "-o", "IdentitiesOnly=yes", "-i", s.Identity)
 	}
-	args = append(args, s.Dest)
+	args = append(args, "--", s.Dest)
 	if s.Sudo {
 		args = append(args, "sudo", "-n")
 	}
@@ -79,7 +79,7 @@ func (s *SSH) VerifyFresh(ctx context.Context) error {
 	if s.VerifyIdentity != "" {
 		args = append(args, "-o", "IdentitiesOnly=yes", "-i", s.VerifyIdentity)
 	}
-	args = append(args, s.Dest)
+	args = append(args, "--", s.Dest)
 	if s.RouterOS {
 		m := "KR_OK_" + nonce()
 		out, err := run(ctx, "ssh", append(args, `:put "`+m+`"`), "")
@@ -102,7 +102,7 @@ func (s *SSH) Close() {
 	if s.User != "" {
 		args = append(args, "-l", s.User)
 	}
-	args = append(args, s.Dest)
+	args = append(args, "--", s.Dest)
 	_, _ = run(context.Background(), "ssh", args, "")
 }
 
