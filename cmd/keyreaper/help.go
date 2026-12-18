@@ -182,6 +182,35 @@ Examples:
   keyreaper plan && keyreaper apply
 
 Exit status: 0 ok (also when there was nothing to do), 1 error.`,
+
+	"update": `Usage: keyreaper update [flags]
+
+Replace this binary with the latest release from
+https://github.com/amentain/keyreaper/releases. update:
+
+  1. looks up the latest release (pre-releases are skipped) and stops if
+     this binary is the same version or newer;
+  2. downloads keyreaper-<os>-<arch> for this machine and checksums.txt
+     from that release, and checks the binary's SHA-256 against it;
+  3. writes the new binary next to the current one, runs its "version"
+     to see that it starts and is the expected release, and only then
+     renames it over the current one. On any failure the current binary
+     is left as it was.
+
+The checksum catches a broken or truncated download. It comes from the
+same release as the binary, so it does not prove who built it.
+
+Needs write access to the directory of the binary (the path after a
+symlink is followed). Proxies are taken from HTTPS_PROXY. No config is
+read and no host is contacted except github.com. A binary installed by a
+package manager should be updated by that package manager.
+
+Examples:
+  keyreaper update --check
+  keyreaper update
+  sudo keyreaper update            # binary in /usr/local/bin
+
+Exit status: 0 ok (updated, already up to date, or --check), 1 error.`,
 }
 
 // printHelp writes the long help of fs's command and its flags.

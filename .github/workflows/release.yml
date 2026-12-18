@@ -1,0 +1,45 @@
+name: Release
+
+# Pushing a tag like v0.2.0 builds the binaries and publishes a GitHub
+# release with them and checksums.txt. `keyreaper update` installs from
+# these releases. A tag with a suffix (v0.2.0-rc.1) becomes a pre-release,
+# which `keyreaper update` does not pick up.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Version from the tag
+        id: v
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! printf '%s\n' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+            echo "tag $TAG is not vMAJOR.MINOR.PATCH[-PRERELEASE]"; exit 1
+          fi
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          case "$TAG" in *-*) echo "flags=--prerelease" >> "$GITHUB_OUTPUT" ;; esac
+      - run: go vet ./...
+      - run: go test ./...
+      - name: Build
+        run: scripts/build-release.sh "${{ steps.v.outputs.version }}" dist
+      - name: The linux/amd64 binary reports the tag's version
+        run: test "$(dist/keyreaper-linux-amd64 version)" = "keyreaper ${{ steps.v.outputs.version }}"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes ${{ steps.v.outputs.flags }} dist/*
