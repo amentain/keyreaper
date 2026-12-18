@@ -5,15 +5,16 @@ in the README under [Not yet](README.md#not-yet).
 
 ## Usability and operations
 
-* **`rollback` for several hosts**: `--group`, `--limit`, `--all`, undoing the
-  last apply. Today a bad run over 40 hosts is rolled back one host at a time.
+* ~~**`rollback` for several hosts**: `--group`, `--limit`, `--all`, undoing the
+  last apply.~~ Done: `keyreaper rollback --all`.
 * ~~**Pruning backups.** `authorized_keys.keyreaper.*` pile up on the hosts
   forever. `keyreaper prune --keep 3` or `--older 30d`.~~ Done: `keyreaper
   prune`.
 * **Temporary access in `grant`**: `expires: 2027-01-31` through OpenSSH's
   `expiry-time=` option. RouterOS and dropbear hosts are blocked, the way a
   grant with options blocks RouterOS now.
-* **`doas` instead of `sudo`** for non-root logins (FreeBSD/OpenBSD).
+* ~~**`doas` instead of `sudo`** for non-root logins (FreeBSD/OpenBSD).~~
+  Done: `inventory.doas`.
 
 ## Later
 

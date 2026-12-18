@@ -48,7 +48,9 @@ Fleet:
                       is due for a change or nobody knows whose it is
   apply               change authorized_keys: backup, login test,
                       automatic rollback
-  rollback <host>     restore the files changed by an apply on <host>
+  rollback <host>     restore the files changed by an apply on <host>;
+                      --all, --group, --limit: undo the last apply on
+                      every host it changed
   prune               remove old authorized_keys backups that apply left
                       on the hosts
 
@@ -123,7 +125,7 @@ var commands = map[string]func(context.Context, []string) (int, error){
 	"plan":     func(ctx context.Context, a []string) (int, error) { return cmdPlanApply(ctx, a, false) },
 	"check":    cmdCheck,
 	"apply":    func(ctx context.Context, a []string) (int, error) { return cmdPlanApply(ctx, a, true) },
-	"rollback": func(ctx context.Context, a []string) (int, error) { return 0, cmdRollback(ctx, a) },
+	"rollback": cmdRollback,
 	"prune":    cmdPrune,
 	"whois":    func(ctx context.Context, a []string) (int, error) { return 0, cmdWhois(ctx, a) },
 	"sow":      func(ctx context.Context, a []string) (int, error) { return 0, cmdSow(ctx, a) },
@@ -297,12 +299,17 @@ func (a *app) runner(host string) remote.Runner {
 	} else {
 		inv := a.cfg.Inventory
 		r = &remote.SSH{Dest: host, User: inv.User, Identity: inv.Identity, VerifyIdentity: inv.VerifyIdentity,
-			Sudo: inv.Sudo, ExtraOpts: inv.SSHOptions, ControlDir: a.ctlDir}
+			Sudo: inv.Sudo, Doas: usesDoas(inv, host), ExtraOpts: inv.SSHOptions, ControlDir: a.ctlDir}
 	}
 	a.mu.Lock()
 	a.runners = append(a.runners, r)
 	a.mu.Unlock()
 	return r
+}
+
+// usesDoas: host is one of inventory.doas, so "doas -n" replaces sudo.
+func usesDoas(inv config.Inventory, host string) bool {
+	return len(inv.Doas) > 0 && len(inventory.Filter([]string{host}, inv.Doas)) > 0
 }
 
 func (a *app) close() {
@@ -947,86 +954,6 @@ func undoFile(ctx context.Context, r remote.Runner, e state.JournalEntry) error 
 		return remote.RemoveCreated(ctx, r, e.Path, e.Hash, e.CreatedDir)
 	}
 	return remote.Restore(ctx, r, e.Path, e.Backup)
-}
-
-// ---------------------------------------------------------------- rollback
-
-func cmdRollback(ctx context.Context, args []string) error {
-	fs, c := commonFlags("rollback", "c", "local")
-	ts := fs.String("ts", "", "restore the apply journaled at `TIMESTAMP`, e.g. 20261203T101500Z (default: the latest)")
-	if err := parse(fs, args); err != nil {
-		return err
-	}
-	if fs.NArg() != 1 {
-		return errors.New("usage: keyreaper rollback [--ts TS] <host>")
-	}
-	host := fs.Arg(0)
-	j, err := state.LoadJournal(host, *ts)
-	if err != nil {
-		return err
-	}
-	cfg, err := config.Load(config.Resolve(c.cfgPath))
-	if err != nil {
-		return err
-	}
-	a := &app{cfg: cfg, local: c.local, hosts: []string{host}}
-	if !c.local {
-		if a.ctlDir, err = remote.NewControlDir(); err != nil {
-			return err
-		}
-	}
-	defer a.close()
-	r := a.runner(host)
-	if j.Platform == remote.RouterOS {
-		if s, ok := r.(*remote.SSH); ok {
-			s.RouterOS = true
-		}
-		errs := rosUndo(ctx, r, j)
-		for _, e := range j.Removed {
-			if e.Line != "" {
-				fmt.Printf("put back %s's %s %s\n", e.User, e.Label, e.FP)
-			}
-		}
-		for _, e := range j.Added {
-			fmt.Printf("removed %s's %s %s\n", e.User, e.Label, e.FP)
-		}
-		if len(errs) > 0 {
-			return errors.New(strings.Join(errs, "; "))
-		}
-		return nil
-	}
-	return rollbackFiles(ctx, r, j)
-}
-
-// rollbackFiles undoes a journaled apply on a POSIX host. It first checks
-// that every backup is still there (prune may have removed old ones), so
-// a rollback never stops halfway with some files restored.
-func rollbackFiles(ctx context.Context, r remote.Runner, j *state.Journal) error {
-	var backups []string
-	for _, e := range j.Files {
-		if !e.Created {
-			backups = append(backups, e.Backup)
-		}
-	}
-	missing, err := remote.MissingBackups(ctx, r, backups)
-	if err != nil {
-		return err
-	}
-	if len(missing) > 0 {
-		return fmt.Errorf("nothing restored: backup %s is not on the host any more (removed by prune?)", strings.Join(missing, ", "))
-	}
-	for i := len(j.Files) - 1; i >= 0; i-- {
-		e := j.Files[i]
-		if err := undoFile(ctx, r, e); err != nil {
-			return fmt.Errorf("%s: %w", e.Path, err)
-		}
-		if e.Created {
-			fmt.Printf("removed %s (created by apply)\n", e.Path)
-		} else {
-			fmt.Printf("restored %s from %s\n", e.Path, e.Backup)
-		}
-	}
-	return nil
 }
 
 // ---------------------------------------------------------------- whois
