@@ -87,6 +87,10 @@ the plan.
 | last scan | `~/.local/state/keyreaper/last-scan.json` (`$XDG_STATE_HOME`, `$KEYREAPER_STATE` honoured) |
 | apply journals (for `rollback`) | `~/.local/state/keyreaper/journal/<host>/<timestamp>.json` |
 | backups on the hosts | `authorized_keys.keyreaper.<UTC timestamp>` next to each changed file; `prune` removes old ones |
+| `hostkeys` journals (for `hostkeys rollback`) | `~/.local/state/keyreaper/hostkeys/<host>/<timestamp>.json` |
+| new host keys to hand out | `~/.local/state/keyreaper/hostkeys/<timestamp>.known_hosts` |
+| `known_hosts` backup from `hostkeys` | `known_hosts.keyreaper.<UTC timestamp>` next to the file |
+| host key backups | `/etc/ssh/<key file>.keyreaper.<timestamp>`, kept until you remove them |
 
 ### Undoing an apply: `rollback`
 
