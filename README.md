@@ -248,6 +248,8 @@ RouterOS is different enough to know about:
 
 ## Not yet
 
+Planned features are listed in [TODO.md](TODO.md).
+
 * Host keys (`/etc/ssh/ssh_host_rsa_key`) and `known_hosts` rotation
   (OpenSSH's `UpdateHostKeys` can do the client side).
 * Linux `chattr +i` is detected only when the write fails (then rolled back).
