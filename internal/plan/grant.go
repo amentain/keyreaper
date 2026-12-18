@@ -4,20 +4,30 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/amentain/keyreaper/internal/config"
 	"github.com/amentain/keyreaper/internal/sshkey"
 )
+
+// expiryOption is the authorized_keys option sshd (OpenSSH 7.7 and later)
+// stops accepting a key with.
+const expiryOption = "expiry-time"
 
 // Grant is a compiled grant rule: keys to add for some users on the hosts
 // that match its globs.
 type Grant struct {
 	Rule    string
 	Users   []string // empty: the login user
-	Options string
-	Keys    []*sshkey.Key
-	Lines   []string // "<type> <base64> [comment]", without options
-	hosts   []string // globs, groups expanded
+	Options string   // with expiry-time= of Expires, if set
+	// Expires is the rule's expires as written, "" for a permanent grant.
+	Expires string
+	// Expiring: the options carry expiry-time=, from expires or by hand.
+	Expiring bool
+	expiry   config.Expiry
+	Keys     []*sshkey.Key
+	Lines    []string // "<type> <base64> [comment]", without options
+	hosts    []string // globs, groups expanded
 }
 
 // Matches reports whether the grant applies to host.
@@ -29,6 +39,10 @@ func (g Grant) Matches(host string) bool {
 	}
 	return false
 }
+
+// Expired reports whether the grant's time is over, in any time zone: its
+// keys are not rolled out any more.
+func (g Grant) Expired(now time.Time) bool { return g.Expires != "" && g.expiry.Passed(now) }
 
 // Line is key i as it goes into an authorized_keys file.
 func (g Grant) Line(i int) string {
@@ -44,6 +58,20 @@ func (r *Rules) compileGrants(cfg *config.Config) []error {
 		label := c.Label(i)
 		g := Grant{Rule: label, Users: c.Users, Options: strings.TrimSpace(c.Options),
 			hosts: cfg.GroupHosts(c.Groups, c.Hosts)}
+		g.Expiring = sshkey.Line{Options: g.Options}.HasOption(expiryOption)
+		if exp := strings.TrimSpace(c.Expires); exp != "" {
+			if g.Expiring {
+				errs = append(errs, fmt.Errorf("%s: set expires or %s in options, not both", label, expiryOption))
+			} else if e, err := config.ParseExpires(exp); err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", label, err))
+			} else {
+				g.Expires, g.Expiring, g.expiry = exp, true, e
+				if g.Options != "" {
+					g.Options += ","
+				}
+				g.Options += expiryOption + `="` + e.Spec + `"`
+			}
+		}
 		add := func(k *sshkey.Key, line string) {
 			if j, ok := r.reapedBy(k); ok {
 				errs = append(errs, fmt.Errorf("%s: key %s would itself be reaped by reap[%d]", label, k.Label(), j))
@@ -107,7 +135,25 @@ func (r *Rules) GrantFile(p *FilePlan, g Grant, i int) {
 	}
 	p.New += g.Line(i) + "\n"
 	k := g.Keys[i]
-	p.Changes = append(p.Changes, Change{Add, 0, k.SHA256(), k.Label(), r.name(k), "grant " + g.Rule})
+	p.Changes = append(p.Changes, Change{Add, 0, k.SHA256(), k.Label(), r.name(k), g.detail()})
+}
+
+func (g Grant) detail() string {
+	if g.Expires != "" {
+		return "grant " + g.Rule + ", expires " + g.Expires
+	}
+	return "grant " + g.Rule
+}
+
+// Permanent reports whether the planned content has the key with fp on a
+// line without an expiry time.
+func (p FilePlan) Permanent(fp string) bool {
+	for _, raw := range sshkey.SplitLines(p.New) {
+		if l := sshkey.ParseLine(raw); l.Key != nil && l.Key.SHA256() == fp && !l.HasOption(expiryOption) {
+			return true
+		}
+	}
+	return false
 }
 
 // GrantSet adds key i of g to a RouterOS key set plan.

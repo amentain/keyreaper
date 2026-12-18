@@ -54,3 +54,5 @@ grant:                               # roll keys out: add them on every host of 
     hosts: ["cache-*"]               # ...and/or host globs (at least one of the two)
     users: [deploy]                  # whose authorized_keys (default: the user keyreaper logs in as)
     options: 'from="10.0.0.0/8"'     # optional, put in front of each key
+    expires: 2027-01-31              # optional: sshd refuses the keys from then on (host's time zone;
+                                     # "2027-01-31 18:00Z" for a time in UTC). Not for dropbear/RouterOS.

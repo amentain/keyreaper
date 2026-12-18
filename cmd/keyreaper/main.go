@@ -511,7 +511,14 @@ func (a *app) planHost(f fetched) hostPlan {
 		}
 		all = append(all, filePlan{file: file, plan: p})
 	}
-	grants := a.rules.Grants(f.host)
+	var grants []plan.Grant
+	for _, g := range a.rules.Grants(f.host) {
+		if g.Expired(timeNow()) {
+			hp.notes = append(hp.notes, fmt.Sprintf("grant %s expired (%s): its keys are not added any more; drop the rule", g.Rule, g.Expires))
+			continue
+		}
+		grants = append(grants, g)
+	}
 	if f.data.Platform != remote.RouterOS {
 		all = a.planGrants(&hp, grants, all)
 	}
@@ -530,6 +537,9 @@ func (a *app) planHost(f fetched) hostPlan {
 	return hp
 }
 
+// timeNow is the clock grant expiry is checked against.
+var timeNow = time.Now
+
 // grantUsers is who a grant gives keys to on a host.
 func grantUsers(g plan.Grant, d *remote.HostData) []string {
 	if len(g.Users) > 0 {
@@ -541,9 +551,16 @@ func grantUsers(g plan.Grant, d *remote.HostData) []string {
 // planGrants adds the keys of the host's grant rules to the file plans:
 // a key goes to the user's first authorized_keys file unless one of the
 // user's files already has it. A user with no file at all gets a new one
-// where sshd looks first.
+// where sshd looks first. dropbear knows no expiry-time: a grant that
+// expires blocks such a host instead of granting for good.
 func (a *app) planGrants(hp *hostPlan, grants []plan.Grant, all []filePlan) []filePlan {
 	for _, g := range grants {
+		if g.Expiring && hp.data.AKFSource == "dropbear" {
+			if hp.blocked == "" {
+				hp.blocked = fmt.Sprintf("grant %s expires (%s), which dropbear cannot do", g.Rule, grantExpiry(g))
+			}
+			continue
+		}
 		for _, u := range grantUsers(g, hp.data) {
 			target := slices.IndexFunc(all, func(f filePlan) bool { return f.file.User == u })
 			if target < 0 {
@@ -559,11 +576,22 @@ func (a *app) planGrants(hp *hostPlan, grants []plan.Grant, all []filePlan) []fi
 				has := slices.ContainsFunc(all, func(f filePlan) bool { return f.file.User == u && f.plan.ContainsFP(k.SHA256()) })
 				if !has {
 					a.rules.GrantFile(&all[target].plan, g, i)
+				} else if g.Expiring && slices.ContainsFunc(all, func(f filePlan) bool { return f.file.User == u && f.plan.Permanent(k.SHA256()) }) {
+					hp.notes = append(hp.notes, fmt.Sprintf("grant %s expires (%s), but %s already has key %s without an expiry time: left as it is, it will not expire",
+						g.Rule, grantExpiry(g), u, k.Label()))
 				}
 			}
 		}
 	}
 	return all
+}
+
+// grantExpiry is how messages name when a grant expires.
+func grantExpiry(g plan.Grant) string {
+	if g.Expires != "" {
+		return g.Expires
+	}
+	return "expiry-time in options"
 }
 
 // planROS plans every RouterOS user's keys, grants included, fills hp.ros
@@ -593,6 +621,9 @@ func (a *app) planROS(hp *hostPlan, grants []plan.Grant) []rosPlan {
 	if hp.data.Platform == remote.RouterOS {
 		for _, g := range grants {
 			if g.Options != "" {
+				if hp.blocked == "" && g.Expires != "" {
+					hp.blocked = fmt.Sprintf("grant %s expires (%s), which RouterOS cannot do", g.Rule, g.Expires)
+				}
 				if hp.blocked == "" {
 					hp.blocked = fmt.Sprintf("grant %s restricts its keys with options (%s), which RouterOS cannot do", g.Rule, g.Options)
 				}
