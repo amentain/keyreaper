@@ -3,21 +3,6 @@
 Planned work, not started yet. Known limitations of what already exists are
 in the README under [Not yet](README.md#not-yet).
 
-## Features
-
-* **Last use of a key.** keyreaper "reaps dead keys", but nothing shows which
-  ones are dead. sshd logs `Accepted publickey ... SHA256:…` to the journal
-  (`journalctl`) or `auth.log`. If `scan` reads those lines, every key gets a
-  "last login" column, and a rule like `reap: unused_days: 180` becomes
-  possible.
-* **Check mode for cron/CI.** `plan --json` (only `scan` has JSON today) and
-  `keyreaper check`, which only exits non-zero when keys under a reap rule
-  are still on the fleet or someone added an unknown key. This catches drift
-  after the fleet has been cleaned.
-* **Allowlist policy.** Keys without a rule are never touched, and that stays
-  the default. For strict machines, an opt-in mode "keep only keys from the
-  registry": reap every `?`, with a separate confirmation.
-
 ## Usability and operations
 
 * ~~**`rollback` for several hosts**: `--group`, `--limit`, `--all`, undoing the

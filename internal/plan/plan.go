@@ -28,6 +28,7 @@ type reapRule struct {
 	fps     map[string]bool
 	typ     string
 	maxBits int
+	unused  int // unused_days; 0: not a condition
 	except  map[string]bool
 	reason  string
 }
@@ -46,6 +47,11 @@ type Rules struct {
 	replace []replaceRule
 	grants  []Grant
 	reg     *registry.Registry
+	// sown: fingerprints of the keys that replace and grant rules add.
+	// unused_days never reaps them: a key just rolled out has no logins.
+	sown      map[string]bool
+	strict    []string // allowlist: host globs, groups expanded
+	strictOff string   // why the allowlist is not enforced in this run
 }
 
 // Compile resolves names against the registry. Unknown names are errors:
@@ -69,7 +75,7 @@ func Compile(cfg *config.Config, reg *registry.Registry) (*Rules, error) {
 	}
 	for i, c := range cfg.Reap {
 		where := fmt.Sprintf("reap[%d]", i)
-		rr := reapRule{idx: i, typ: c.Type, maxBits: c.MaxBits, reason: c.Reason}
+		rr := reapRule{idx: i, typ: c.Type, maxBits: c.MaxBits, unused: c.UnusedDays, reason: c.Reason}
 		switch {
 		case c.Fingerprint != "":
 			rr.fps = resolve(where, c.Fingerprint)
@@ -112,6 +118,18 @@ func Compile(cfg *config.Config, reg *registry.Registry) (*Rules, error) {
 		r.replace = append(r.replace, rr)
 	}
 	errs = append(errs, r.compileGrants(cfg)...)
+	r.sown = map[string]bool{}
+	for _, rr := range r.replace {
+		for _, k := range rr.newKeys {
+			r.sown[k.SHA256()] = true
+		}
+	}
+	for _, g := range r.grants {
+		for _, k := range g.Keys {
+			r.sown[k.SHA256()] = true
+		}
+	}
+	r.strict = cfg.GroupHosts(cfg.Allowlist.Groups, cfg.Allowlist.Hosts)
 	return r, errors.Join(errs...)
 }
 
@@ -142,10 +160,11 @@ func (r *Rules) newByName(reg *registry.Registry, n string) ([]*sshkey.Key, []st
 }
 
 // reapedBy returns the index of the reap rule that would remove k from a
-// file (except lists honoured; a CA line is not considered).
+// file (except lists honoured; a CA line is not considered). Rules with
+// unused_days are left out: whether they match depends on the host.
 func (r *Rules) reapedBy(k *sshkey.Key) (int, bool) {
 	for _, rr := range r.reap {
-		if hasFP(rr.except, k) {
+		if hasFP(rr.except, k) || rr.unused > 0 {
 			continue
 		}
 		if rr.fps != nil {
@@ -169,6 +188,8 @@ func autoReason(c config.ReapRule) string {
 		return "type " + c.Type
 	case c.Name != "":
 		return "listed: " + c.Name
+	case c.Fingerprint == "":
+		return "" // unused_days alone; the reason is the idle time
 	}
 	return "listed fingerprint"
 }
@@ -177,8 +198,12 @@ func hasFP(set map[string]bool, k *sshkey.Key) bool {
 	return set[k.SHA256()] || set[k.MD5()]
 }
 
-// Classify says what the rules would do with a key, without a file.
-func (r *Rules) Classify(l sshkey.Line) (Action, string) {
+// Classify says what the rules would do with a key, without a file,
+// login history or allowlist.
+func (r *Rules) Classify(l sshkey.Line) (Action, string) { return r.ClassifyIn(l, Env{}) }
+
+// ClassifyIn says what the rules would do with a key in env.
+func (r *Rules) ClassifyIn(l sshkey.Line, env Env) (Action, string) {
 	k := l.Key
 	if k == nil {
 		return Keep, ""
@@ -193,22 +218,32 @@ func (r *Rules) Classify(l sshkey.Line) (Action, string) {
 		if hasFP(rr.except, k) {
 			continue
 		}
+		reason, idle := r.idle(rr, k, env)
+		if !idle {
+			continue
+		}
 		if rr.fps != nil {
 			if hasFP(rr.fps, k) {
-				return Reap, rr.reason
+				return Reap, reason
 			}
 			continue
 		}
-		if config.TypeMatches(rr.typ, k) && (rr.maxBits == 0 || (k.Bits > 0 && k.Bits <= rr.maxBits)) {
+		if (rr.typ == "" || config.TypeMatches(rr.typ, k)) && (rr.maxBits == 0 || (k.Bits > 0 && k.Bits <= rr.maxBits)) {
 			if ca {
 				// A CA key matched only by type: removing it silently would
 				// cut off every certificate it signed. Report, don't touch.
-				return Protected, "cert-authority matched by " + rr.reason + "; reap it by fingerprint if you mean it"
+				return Protected, "cert-authority matched by " + reason + "; reap it by fingerprint if you mean it"
 			}
-			return Reap, rr.reason
+			return Reap, reason
 		}
 	}
 	if r.reg != nil && r.reg.Lookup(k) == nil {
+		if env.Strict && k.Known() {
+			if ca {
+				return Protected, "cert-authority that is not in the registry (allowlist); name it there, or reap it by fingerprint"
+			}
+			return Reap, AllowlistDetail
+		}
 		return Unknown, ""
 	}
 	return Keep, ""
@@ -226,6 +261,9 @@ type Change struct {
 type FilePlan struct {
 	Old, New string
 	Changes  []Change
+	// Unknown lists the keys that stay but that nobody named: not in the
+	// registry and under no rule.
+	Unknown  []Change
 	Warnings []string
 }
 
@@ -255,8 +293,11 @@ func (r *Rules) name(k *sshkey.Key) string {
 	return "?"
 }
 
-// File plans one authorized_keys file.
-func (r *Rules) File(content string) FilePlan {
+// File plans one authorized_keys file, without login history or allowlist.
+func (r *Rules) File(content string) FilePlan { return r.FileIn(content, Env{}) }
+
+// FileIn plans one authorized_keys file in env.
+func (r *Rules) FileIn(content string, env Env) FilePlan {
 	p := FilePlan{Old: content}
 	lines := sshkey.SplitLines(content)
 	parsed := make([]sshkey.Line, len(lines))
@@ -265,7 +306,7 @@ func (r *Rules) File(content string) FilePlan {
 	surviving := map[string]bool{} // fps of keys that stay as they are
 	for i, raw := range lines {
 		parsed[i] = sshkey.ParseLine(raw)
-		actions[i], details[i] = r.Classify(parsed[i])
+		actions[i], details[i] = r.ClassifyIn(parsed[i], env)
 		if parsed[i].Err != nil {
 			p.Warnings = append(p.Warnings, fmt.Sprintf("line %d: %v (kept as is)", i+1, parsed[i].Err))
 		}
@@ -310,6 +351,9 @@ func (r *Rules) File(content string) FilePlan {
 		default:
 			if actions[i] == Protected {
 				p.Changes = append(p.Changes, Change{Protected, i + 1, k.SHA256(), k.Label(), r.name(k), details[i]})
+			}
+			if actions[i] == Unknown {
+				p.Unknown = append(p.Unknown, Change{Unknown, i + 1, k.SHA256(), k.Label(), "?", k.Comment})
 			}
 			out = append(out, lines[i])
 		}

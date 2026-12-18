@@ -19,6 +19,7 @@ type Config struct {
 	Reap      []ReapRule    `yaml:"reap" json:"reap"`
 	Replace   []ReplaceRule `yaml:"replace" json:"replace"`
 	Grant     []GrantRule   `yaml:"grant" json:"grant"`
+	Allowlist Allowlist     `yaml:"allowlist" json:"allowlist"`
 }
 
 type Inventory struct {
@@ -64,15 +65,30 @@ type RegKey struct {
 	Fingerprint string `yaml:"fingerprint" json:"fingerprint"`
 }
 
-// ReapRule removes matching keys. Exactly one of Fingerprint, Name, Type.
+// ReapRule removes matching keys. Exactly one of Fingerprint, Name, Type;
+// UnusedDays narrows that, or stands alone for "any key".
 type ReapRule struct {
-	Fingerprint string   `yaml:"fingerprint" json:"fingerprint"`
-	Name        string   `yaml:"name" json:"name"`
-	Type        string   `yaml:"type" json:"type"`
-	MaxBits     int      `yaml:"max_bits" json:"max_bits"`
-	Except      []string `yaml:"except" json:"except"`
-	Reason      string   `yaml:"reason" json:"reason"`
+	Fingerprint string `yaml:"fingerprint" json:"fingerprint"`
+	Name        string `yaml:"name" json:"name"`
+	Type        string `yaml:"type" json:"type"`
+	MaxBits     int    `yaml:"max_bits" json:"max_bits"`
+	// UnusedDays: only keys that the host's sshd logs prove unused for
+	// at least this many days. Where the logs cannot prove it, the rule
+	// does not match.
+	UnusedDays int      `yaml:"unused_days" json:"unused_days"`
+	Except     []string `yaml:"except" json:"except"`
+	Reason     string   `yaml:"reason" json:"reason"`
 }
+
+// Allowlist names the strict hosts: there, every key that is not in the
+// registry is reaped. Off unless Groups or Hosts is set.
+type Allowlist struct {
+	Groups []string `yaml:"groups" json:"groups"` // names from inventory.groups
+	Hosts  []string `yaml:"hosts" json:"hosts"`   // host globs
+}
+
+// Enabled reports whether any host is strict.
+func (a Allowlist) Enabled() bool { return len(a.Groups)+len(a.Hosts) > 0 }
 
 // ReplaceRule swaps any of Old (names or fingerprints) for all of New.
 // Each New entry is a public key line, or a registry name whose keys
@@ -166,8 +182,11 @@ func (c *Config) Validate() error {
 				n++
 			}
 		}
-		if n != 1 {
-			errs = append(errs, fmt.Errorf("reap[%d]: set exactly one of fingerprint, name, type", i))
+		if n > 1 || (n == 0 && r.UnusedDays == 0) {
+			errs = append(errs, fmt.Errorf("reap[%d]: set exactly one of fingerprint, name, type (or unused_days alone)", i))
+		}
+		if r.UnusedDays < 0 {
+			errs = append(errs, fmt.Errorf("reap[%d]: unused_days must be positive", i))
 		}
 		if r.MaxBits != 0 && r.Type == "" {
 			errs = append(errs, fmt.Errorf("reap[%d]: max_bits only works with type", i))
@@ -210,6 +229,16 @@ func (c *Config) Validate() error {
 	for _, p := range c.Inventory.Doas {
 		if _, err := path.Match(p, ""); err != nil {
 			errs = append(errs, fmt.Errorf("inventory.doas: bad glob %q", p))
+		}
+	}
+	for _, g := range c.Allowlist.Groups {
+		if _, ok := c.Inventory.Groups[g]; !ok {
+			errs = append(errs, fmt.Errorf("allowlist: unknown group %q (not in inventory.groups)", g))
+		}
+	}
+	for _, h := range c.Allowlist.Hosts {
+		if _, err := path.Match(h, ""); err != nil {
+			errs = append(errs, fmt.Errorf("allowlist: bad host glob %q", h))
 		}
 	}
 	for i, r := range c.Grant {

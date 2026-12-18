@@ -37,6 +37,11 @@ type KeyRecord struct {
 	Bits    int      `json:"bits,omitempty"`      // with Key == ""
 	Comment string   `json:"comment,omitempty"`
 	Options []string `json:"options,omitempty"`
+	// From the host's sshd logs, when they are usable: the last login
+	// with this key as User (RFC 3339; "" if the logs have none) and for
+	// how many days the key has provably been idle (nil: unknown).
+	LastLogin string `json:"last_login,omitempty"`
+	Idle      *int   `json:"idle_days,omitempty"`
 }
 
 type HostRecord struct {
@@ -46,6 +51,10 @@ type HostRecord struct {
 	AKC      string   `json:"authorized_keys_command,omitempty"`
 	Files    int      `json:"files"`
 	Warnings []string `json:"warnings,omitempty"`
+	// Logs: the sshd logs behind last_login ("journal", "/var/log") and
+	// how many days they go back. "" if there is no usable log.
+	Logs    string `json:"logs,omitempty"`
+	LogDays int    `json:"log_days,omitempty"`
 }
 
 type Snapshot struct {

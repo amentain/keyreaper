@@ -17,13 +17,30 @@ var helpText = map[string]string{
 Log in to every host of the inventory, read every authorized_keys file of
 every user and print one row per distinct key:
 
-  FINGERPRINT  TYPE  NAME  HOSTS  USERS  STATUS
+  FINGERPRINT  TYPE  NAME  HOSTS  USERS  LAST LOGIN  STATUS
 
 NAME comes from the registry (config, replace rules, local *.pub files,
 GitHub/GitLab). An unnamed key shows as "?" with its comment, plus a hint
 such as "same hosts as xeenon-mbp (92%)" when it travels with a known key.
 STATUS is what plan/apply would do with it under the current rules:
-"ok" (left alone), "→ replace", "✗ reap" or "! protected CA".
+"ok" (left alone), "unknown" (left alone, but in no registry), "→ replace",
+"✗ reap" or "! protected CA".
+
+LAST LOGIN comes from the sshd logs of each host (the systemd journal,
+/var/log/auth.log, secure, authlog and their rotated copies), where sshd
+writes "Accepted publickey ... SHA256:..." for every key login:
+
+  2026-11-30    the day of the latest login with the key, on any host and
+                as any of the users that have it
+  none in 34d   no login in the logs, which go back 34 days (the shortest
+                history among the hosts that have the key)
+  ?             no usable logs: not root, LogLevel below INFO, dropbear,
+                RouterOS. The host's line below the table says which.
+
+The logs of a host count only if they show a key login in the last day
+(keyreaper has just made one): that rules out stale and silent logs. A
+reap rule with unused_days goes by the same data, see "keyreaper help
+plan".
 
 Problems per host follow the table: unreachable hosts (✗), unparseable
 lines, AuthorizedKeysCommand in use, immutable files (!).
@@ -60,6 +77,26 @@ the user's key files already has the key. A user with no key file gets a
 new one where sshd looks first, shown as "(new file)". Users missing on
 a host are noted and skipped.
 
+A reap rule with unused_days (alone, or next to fingerprint, name or type)
+matches a key only where the host's sshd logs prove it unused for that
+many days, for the user whose file it is in. Three things must all be
+that old: the last login with the key, the start of the logs, and the last
+change of the key file (a key added last week was not unused for half a
+year, whatever the logs say). Anything less and the rule does not match
+there; the plan ends with the hosts whose logs are too short. Keys that a
+replace or grant rule adds are never reaped as unused.
+
+On the hosts of the allowlist section every key that is not in the
+registry is reaped ("not in the registry (allowlist)"); elsewhere such
+keys are never touched. With --offline while the registry has GitHub or
+GitLab users, or when a registry source failed, the allowlist is not
+enforced in that run and the plan says so.
+
+--json prints the plan as one JSON document instead: per host its
+changes (path, user, action, line, fingerprint, type, name, detail), the
+keys nobody named ("unknown"), notes, "blocked" or "error", and a summary
+with the counts of the text plan plus "pending", "protected", "unknown".
+
 Notes (!) explain anything keyreaper cannot see or will not touch. A host
 is BLOCKED when the change would remove the key keyreaper logs in with
 (inventory.verify_identity) or a file to change is immutable; apply skips
@@ -69,6 +106,7 @@ Examples:
   keyreaper plan
   keyreaper plan --limit 'web-*'
   keyreaper plan --group web,lb
+  keyreaper plan --json | jq '.hosts[] | select(.changes != [])'
 
 Exit status: 0 ok, 1 error (config, inventory), 3 some hosts blocked or
 unreachable.`,
@@ -104,13 +142,52 @@ whose text keyreaper knows from the registry).
 Blocked and unreachable hosts are skipped. Hosts with nothing to change
 are not touched.
 
+Keys that go only because the allowlist does not have them (no rule names
+them) need a second confirmation: after "reap", apply says how many there
+are and asks you to type "allowlist". --yes does not answer that one;
+--yes-allowlist does.
+
 Examples:
   keyreaper apply
   keyreaper apply --limit lb-01 --yes
   keyreaper apply --group web          # roll out grant rules to one group
+  keyreaper apply --yes --yes-allowlist
 
 Exit status: 0 ok, 1 error or aborted, 3 some hosts not changed (failed,
 rolled back, blocked or unreachable).`,
+
+	"check": `Usage: keyreaper check [flags]
+
+For cron and CI: compute the plan, change nothing, and report drift.
+Drift is anything that should not be on a fleet that has been cleaned:
+
+  * a change that apply would make: a key under a reap or replace rule is
+    (back) on a host, a granted key is missing, a host of the allowlist
+    has a key that is not in the registry;
+  * a CA key that a type rule matched and keyreaper will not remove;
+  * a key nobody named: not in the registry and under no rule. Name it in
+    the registry or reap it. --ignore-unknown leaves these out.
+
+A clean fleet prints nothing and exits 0. Otherwise there is one line per
+finding and a summary:
+
+  web-1: /root/.ssh/authorized_keys [root]: reap rsa-2048 SHA256:... bob (type rsa)
+  web-1: /root/.ssh/authorized_keys [root]: unknown ed25519 SHA256:... ? (comment: x@y)
+  db-2: unreachable: ssh: connect to host db-2 port 22: Connection refused
+  check: 1 keys to change, 0 protected CA keys, 1 unknown keys on 1 hosts; 1 hosts unreachable.
+
+--json prints the document of "plan --json" instead, clean or not.
+
+check needs no verify_identity and runs no login test. Rules with
+unused_days read the sshd logs, as in plan.
+
+Examples:
+  keyreaper check
+  keyreaper check --ignore-unknown --group web
+  0 6 * * *  keyreaper check -c /etc/keyreaper.yml     # cron mails any output
+
+Exit status: 0 clean, 1 error (config, inventory), 3 nothing found but
+some hosts were unreachable, 4 drift.`,
 
 	"rollback": `Usage: keyreaper rollback [flags] <host>
        keyreaper rollback [flags] --all | --group NAMES | --limit GLOBS
