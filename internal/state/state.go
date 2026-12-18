@@ -88,7 +88,13 @@ type KeyEntry struct {
 
 type JournalEntry struct {
 	Path   string `json:"path"`
-	Backup string `json:"backup"`
+	Backup string `json:"backup,omitempty"`
+	// Created: the file did not exist before; undo removes it (if it still
+	// has the content apply wrote, SHA256 in Hash) and CreatedDir, if
+	// apply made that directory for it.
+	Created    bool   `json:"created,omitempty"`
+	Hash       string `json:"hash,omitempty"`
+	CreatedDir string `json:"created_dir,omitempty"`
 }
 
 var unsafe = regexp.MustCompile(`[^A-Za-z0-9._@-]`)

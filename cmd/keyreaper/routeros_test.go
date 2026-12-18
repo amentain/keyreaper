@@ -168,3 +168,40 @@ func TestRouterOSPinned(t *testing.T) {
 		}
 	}
 }
+
+func TestRouterOSGrant(t *testing.T) {
+	f := newROS(t, "7.25.2")
+	ops := testkeys.Ed25519("ops@noc")
+	f.a.cfg.Inventory.Groups = map[string][]string{"mikrotik": {"mt*"}}
+	f.a.cfg.Replace = nil // admin logs in with f.other, which stays
+	f.d.VerifyFP, f.a.verifFP = fpOf(f.other), fpOf(f.other)
+	f.a.cfg.Grant = []config.GrantRule{{Name: "noc", Keys: []string{ops, f.other}, Groups: []string{"mikrotik"}, Users: []string{"admin", "noc"}}}
+	rules, err := plan.Compile(f.a.cfg, f.a.reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.a.rules = rules
+	hp := f.plan(t)
+	if hp.blocked != "" || len(hp.ros) != 2 {
+		t.Fatalf("blocked %q, ros %+v", hp.blocked, hp.ros)
+	}
+	if res := f.a.applyHost(context.Background(), hp, "T1"); !strings.HasPrefix(res, "ok, 3 keys added, 0 removed") {
+		t.Fatal(res)
+	}
+	// admin had f.other already: only ops added; noc (no keys yet) gets both.
+	if got := f.lines("admin"); len(got) != 3 || got[2] != ops {
+		t.Fatalf("admin: %v", got)
+	}
+	if got := f.lines("noc"); len(got) != 2 || got[0] != ops || got[1] != f.other {
+		t.Fatalf("noc: %v", got)
+	}
+
+	// RouterOS cannot restrict a key: a grant with options blocks the host.
+	f.a.cfg.Grant[0].Options = "no-pty"
+	if f.a.rules, err = plan.Compile(f.a.cfg, f.a.reg); err != nil {
+		t.Fatal(err)
+	}
+	if hp := f.plan(t); !strings.Contains(hp.blocked, "RouterOS cannot") {
+		t.Fatalf("blocked %q", hp.blocked)
+	}
+}

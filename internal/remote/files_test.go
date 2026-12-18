@@ -128,3 +128,71 @@ func TestPathWithQuote(t *testing.T) {
 		t.Fatalf("%q", d)
 	}
 }
+
+func TestNoFileAndCreate(t *testing.T) {
+	r, root := setup(t)
+	ctx := context.Background()
+	hd, err := remote.Fetch(ctx, r, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dave *remote.File
+	for i, f := range hd.NoFile {
+		switch f.User {
+		case "dave":
+			dave = &hd.NoFile[i]
+		case "alice", "alias", "bob", "carol", "ghost":
+			t.Errorf("%s must not be in NoFile: %+v", f.User, f)
+		}
+	}
+	if dave == nil {
+		t.Fatalf("dave (home, no keys) missing from NoFile: %+v", hd.NoFile)
+	}
+	if dave.Path != root+"/home/dave/.ssh/authorized_keys" || dave.UID != 1005 || dave.GID != 1005 || !dave.Missing {
+		t.Fatalf("dave: %+v", dave)
+	}
+
+	f := *dave
+	f.UID, f.GID = os.Getuid(), os.Getgid()
+	dir, hash, err := remote.CreateFile(ctx, r, f, "ssh-ed25519 CCCC new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir != root+"/home/dave/.ssh" {
+		t.Fatalf("created dir %q", dir)
+	}
+	if st, _ := os.Stat(dir); st == nil || st.Mode().Perm() != 0o700 {
+		t.Fatalf("dir mode %v", st)
+	}
+	if st, _ := os.Stat(f.Path); st == nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("file mode %v", st)
+	}
+	if d, _ := os.ReadFile(f.Path); string(d) != "ssh-ed25519 CCCC new\n" {
+		t.Fatalf("content %q", d)
+	}
+	// It exists now: a second create is refused.
+	if _, _, err := remote.CreateFile(ctx, r, f, "x"); err == nil || !strings.Contains(err.Error(), "appeared since scan") {
+		t.Fatalf("want refusal, got %v", err)
+	}
+	// Someone edited it: undo refuses to delete their keys.
+	os.WriteFile(f.Path, []byte("ssh-ed25519 CCCC new\nssh-ed25519 DDDD theirs\n"), 0o600)
+	if err := remote.RemoveCreated(ctx, r, f.Path, hash, dir); err == nil || !strings.Contains(err.Error(), "changed since apply") {
+		t.Fatalf("want refusal, got %v", err)
+	}
+	os.WriteFile(f.Path, []byte("ssh-ed25519 CCCC new\n"), 0o600)
+	if err := remote.RemoveCreated(ctx, r, f.Path, hash, dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("dir must be gone: %v", err)
+	}
+	// Removing again is fine (rollback after a partial undo).
+	if err := remote.RemoveCreated(ctx, r, f.Path, hash, dir); err != nil {
+		t.Fatal(err)
+	}
+	// Outside a .ssh directory, a missing parent is not made.
+	g := remote.File{Path: root + "/etc/keys/dave", UID: os.Getuid(), GID: os.Getgid(), Missing: true}
+	if _, _, err := remote.CreateFile(ctx, r, g, "x"); err == nil || !strings.Contains(err.Error(), "does not exist") {
+		t.Fatalf("want refusal, got %v", err)
+	}
+}

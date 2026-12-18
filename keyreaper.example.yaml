@@ -12,6 +12,9 @@ inventory:
   parallel: 8
   ssh_options: []                    # extra "-o" options, e.g. ["ProxyJump=bastion"]
   routeros: []                       # MikroTik hosts (globs), e.g. ["mt-*"]; others are detected
+  groups:                            # named sets of inventory hosts (globs), for grant and --group
+    web: ["web-*", lb-01]
+    db: ["db-*"]
 
 registry:                            # fingerprint -> human name
   keys:
@@ -41,3 +44,13 @@ replace:                             # any of old -> all of new, in place
       - xeenon-mbp                   #   a registry.keys entry with key:
       - "ssh-ed25519 AAAA... xeenon@yubikey"
     keep_options: true               # carry from=, command=, no-pty... over to the new keys
+
+grant:                               # roll keys out: add them on every host of a group
+  - name: ops-web
+    keys:                            # key lines, or registry names that hold whole keys
+      - xeenon-mbp
+      - "ssh-ed25519 AAAA... deploy@ci"
+    groups: [web]                    # inventory.groups names...
+    hosts: ["cache-*"]               # ...and/or host globs (at least one of the two)
+    users: [deploy]                  # whose authorized_keys (default: the user keyreaper logs in as)
+    options: 'from="10.0.0.0/8"'     # optional, put in front of each key

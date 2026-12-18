@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -17,6 +18,7 @@ type Config struct {
 	Registry  Registry      `yaml:"registry" json:"registry"`
 	Reap      []ReapRule    `yaml:"reap" json:"reap"`
 	Replace   []ReplaceRule `yaml:"replace" json:"replace"`
+	Grant     []GrantRule   `yaml:"grant" json:"grant"`
 }
 
 type Inventory struct {
@@ -32,9 +34,12 @@ type Inventory struct {
 	Sudo bool `yaml:"sudo" json:"sudo"`
 	// Hosts (globs) known to be MikroTik RouterOS. Others are detected:
 	// this only saves a round trip.
-	RouterOS   []string `yaml:"routeros" json:"routeros"`
-	Parallel   int      `yaml:"parallel" json:"parallel"`
-	SSHOptions []string `yaml:"ssh_options" json:"ssh_options"`
+	RouterOS []string `yaml:"routeros" json:"routeros"`
+	// Groups name sets of inventory hosts (globs over the hosts the sources
+	// list), for grant rules and --group.
+	Groups     map[string][]string `yaml:"groups" json:"groups"`
+	Parallel   int                 `yaml:"parallel" json:"parallel"`
+	SSHOptions []string            `yaml:"ssh_options" json:"ssh_options"`
 }
 
 type Source struct {
@@ -77,6 +82,28 @@ type ReplaceRule struct {
 }
 
 func (r ReplaceRule) KeepOpts() bool { return r.KeepOptions == nil || *r.KeepOptions }
+
+// GrantRule adds Keys to the authorized keys of Users on every host of
+// Groups and Hosts. Keys are public key lines or registry names, as in
+// replace.new.
+type GrantRule struct {
+	Name   string   `yaml:"name" json:"name"`
+	Keys   []string `yaml:"keys" json:"keys"`
+	Groups []string `yaml:"groups" json:"groups"` // names from inventory.groups
+	Hosts  []string `yaml:"hosts" json:"hosts"`   // host globs
+	// Users whose keys get them; empty means the user keyreaper logs in as.
+	Users []string `yaml:"users" json:"users"`
+	// Options to put in front of each key, e.g. from="10.0.0.0/8",no-pty.
+	Options string `yaml:"options" json:"options"`
+}
+
+// Label names the rule in messages.
+func (r GrantRule) Label(i int) string {
+	if r.Name != "" {
+		return r.Name
+	}
+	return fmt.Sprintf("grant[%d]", i)
+}
 
 // Load reads, decodes and validates a config file.
 func Load(path string) (*Config, error) {
@@ -167,7 +194,60 @@ func (c *Config) Validate() error {
 			// which knows the registry (names, except lists).
 		}
 	}
+	for name, pats := range c.Inventory.Groups {
+		if len(pats) == 0 {
+			errs = append(errs, fmt.Errorf("inventory.groups.%s: empty group", name))
+		}
+		for _, p := range pats {
+			if _, err := path.Match(p, ""); err != nil {
+				errs = append(errs, fmt.Errorf("inventory.groups.%s: bad glob %q", name, p))
+			}
+		}
+	}
+	for i, r := range c.Grant {
+		label := r.Label(i)
+		if len(r.Keys) == 0 {
+			errs = append(errs, fmt.Errorf("%s: keys must be non-empty", label))
+		}
+		if len(r.Groups)+len(r.Hosts) == 0 {
+			errs = append(errs, fmt.Errorf("%s: set groups or hosts (a grant never goes to every host by default)", label))
+		}
+		for _, g := range r.Groups {
+			if _, ok := c.Inventory.Groups[g]; !ok {
+				errs = append(errs, fmt.Errorf("%s: unknown group %q (not in inventory.groups)", label, g))
+			}
+		}
+		for _, h := range r.Hosts {
+			if _, err := path.Match(h, ""); err != nil {
+				errs = append(errs, fmt.Errorf("%s: bad host glob %q", label, h))
+			}
+		}
+		for _, u := range r.Users {
+			if u == "" || strings.ContainsAny(u, " \t:/") {
+				errs = append(errs, fmt.Errorf("%s: bad user name %q", label, u))
+			}
+		}
+		for _, k := range r.Keys {
+			if IsName(k) {
+				continue // resolved against the registry by plan.Compile
+			}
+			if _, err := sshkey.ParseAuthorizedKey(k); err != nil {
+				errs = append(errs, fmt.Errorf("%s: key: %v", label, err))
+			}
+			// Options and reap conflicts are checked by plan.Compile.
+		}
+	}
 	return errors.Join(errs...)
+}
+
+// GroupHosts returns the host globs a grant rule applies to: its own
+// hosts plus the globs of its groups.
+func (c *Config) GroupHosts(groups, hosts []string) []string {
+	var out []string
+	for _, g := range groups {
+		out = append(out, c.Inventory.Groups[g]...)
+	}
+	return append(out, hosts...)
 }
 
 // IsName reports whether a replace.new entry is a registry name rather
