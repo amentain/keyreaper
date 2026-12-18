@@ -204,4 +204,21 @@ func TestRouterOSGrant(t *testing.T) {
 	if hp := f.plan(t); !strings.Contains(hp.blocked, "RouterOS cannot") {
 		t.Fatalf("blocked %q", hp.blocked)
 	}
+
+	// Nor can it make a key expire.
+	f.a.cfg.Grant[0].Options, f.a.cfg.Grant[0].Expires = "", "2099-01-31"
+	if f.a.rules, err = plan.Compile(f.a.cfg, f.a.reg); err != nil {
+		t.Fatal(err)
+	}
+	if hp := f.plan(t); hp.blocked != "grant noc expires (2099-01-31), which RouterOS cannot do" {
+		t.Fatalf("blocked %q", hp.blocked)
+	}
+	// An expired grant asks for nothing, so there is nothing to block.
+	f.a.cfg.Grant[0].Expires = "2020-01-31"
+	if f.a.rules, err = plan.Compile(f.a.cfg, f.a.reg); err != nil {
+		t.Fatal(err)
+	}
+	if hp := f.plan(t); hp.blocked != "" || hp.changes() || !strings.Contains(strings.Join(hp.notes, "\n"), "grant noc expired (2020-01-31)") {
+		t.Fatalf("blocked %q, notes %v", hp.blocked, hp.notes)
+	}
 }

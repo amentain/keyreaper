@@ -75,7 +75,10 @@ A grant rule adds its keys on the hosts of its groups (inventory.groups)
 and hosts globs, for its users (default: the login user), unless one of
 the user's key files already has the key. A user with no key file gets a
 new one where sshd looks first, shown as "(new file)". Users missing on
-a host are noted and skipped.
+a host are noted and skipped. A grant with expires adds its keys with
+expiry-time=, so sshd refuses them from that time on; dropbear and
+RouterOS cannot do that, and such a host is BLOCKED. An expired grant
+adds nothing.
 
 A reap rule with unused_days (alone, or next to fingerprint, name or type)
 matches a key only where the host's sshd logs prove it unused for that

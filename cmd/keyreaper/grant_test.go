@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/amentain/keyreaper/internal/config"
 	"github.com/amentain/keyreaper/internal/plan"
@@ -154,5 +155,129 @@ func TestGrantLoginTestFailureRollsBack(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Dir(f.bobFile)); !os.IsNotExist(err) {
 		t.Fatalf("bob's .ssh must be gone: %v", err)
+	}
+}
+
+// recompile makes the fixture plan with its (changed) config.
+func (f *grantFixture) recompile(t *testing.T) {
+	t.Helper()
+	if err := f.a.cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	rules, err := plan.Compile(f.a.cfg, f.a.reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.a.rules = rules
+}
+
+func setNow(t *testing.T, s string) {
+	t.Helper()
+	now, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := timeNow
+	timeNow = func() time.Time { return now }
+	t.Cleanup(func() { timeNow = old })
+}
+
+func TestGrantExpires(t *testing.T) {
+	f := newGrant(t, true)
+	f.a.cfg.Grant[0].Expires = "2027-01-31"
+	f.recompile(t)
+	setNow(t, "2026-12-18T12:00:00Z")
+	web := f.plans(t)["web-1"]
+	if web.blocked != "" || len(web.files) != 2 {
+		t.Fatalf("blocked %q, files %+v", web.blocked, web.files)
+	}
+	opt := `from="10.0.0.0/8",expiry-time="20270131" `
+	// alice has the CI key already, without an expiry time: it is left
+	// alone, and plan says that it will not expire.
+	wantAlice := f.mine + "\n" + f.ci + "\n" + opt + f.deploy + "\n"
+	wantBob := opt + f.deploy + "\n" + opt + f.ci + "\n"
+	notes := strings.Join(web.notes, "\n")
+	if !strings.Contains(notes, "grant ops-web expires (2027-01-31), but alice already has key") || strings.Contains(notes, "but bob") {
+		t.Fatalf("notes %v", web.notes)
+	}
+	if res := f.a.applyHost(context.Background(), web, "20261218T000000Z"); !strings.HasPrefix(res, "ok") {
+		t.Fatal(res)
+	}
+	if read(f.aliceFile) != wantAlice || read(f.bobFile) != wantBob {
+		t.Fatalf("alice:\n%s\nbob:\n%s", read(f.aliceFile), read(f.bobFile))
+	}
+	// Applied: nothing left to do, and the keys that do expire raise no note.
+	again := f.plans(t)["web-1"]
+	if again.changes() || strings.Count(strings.Join(again.notes, "\n"), "without an expiry time") != 1 {
+		t.Fatalf("second plan: %+v, notes %v", again.files, again.notes)
+	}
+}
+
+// Once the time is over the rule adds nothing: a key rolled out now would
+// be dead on arrival.
+func TestGrantExpired(t *testing.T) {
+	f := newGrant(t, true)
+	f.a.cfg.Grant[0].Expires = "2027-01-31"
+	f.recompile(t)
+	setNow(t, "2027-02-01T00:00:00Z")
+	web := f.plans(t)["web-1"]
+	if web.changes() || web.blocked != "" {
+		t.Fatalf("blocked %q, files %+v", web.blocked, web.files)
+	}
+	if n := strings.Join(web.notes, "\n"); !strings.Contains(n, "grant ops-web expired (2027-01-31)") || strings.Contains(n, "carol") {
+		t.Fatalf("notes %v", web.notes)
+	}
+	if db := f.plans(t)["db-1"]; strings.Contains(strings.Join(db.notes, "\n"), "expired") {
+		t.Fatalf("db-1 is not in the group: %v", db.notes)
+	}
+}
+
+// dropbear ignores expiry-time (or the whole line): a grant that expires
+// blocks the host, with expires or with the option written by hand.
+func TestGrantExpiresBlocksDropbear(t *testing.T) {
+	t.Setenv("KEYREAPER_STATE", t.TempDir())
+	root := t.TempDir()
+	bin, db, home := filepath.Join(root, "bin"), filepath.Join(root, "dropbear"), filepath.Join(root, "root")
+	for _, d := range []string{bin, db, filepath.Join(home, ".ssh")} {
+		os.MkdirAll(d, 0o700)
+	}
+	mine := testkeys.Ed25519("me@laptop")
+	os.WriteFile(filepath.Join(bin, "dropbear"), []byte("#!/bin/sh\n"), 0o755)
+	os.WriteFile(filepath.Join(db, "authorized_keys"), []byte(mine+"\n"), 0o600)
+	os.WriteFile(filepath.Join(root, "passwd"), []byte("root:x:0:0::"+home+":/bin/ash\n"), 0o644)
+	env := []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "KR_SSHD=" + filepath.Join(root, "no-sshd"),
+		"KR_DROPBEAR=" + db, "KR_PASSWD=" + filepath.Join(root, "passwd")}
+	setNow(t, "2026-12-18T12:00:00Z")
+
+	for name, tc := range map[string]struct {
+		rule config.GrantRule
+		want string
+	}{
+		"expires":  {config.GrantRule{Expires: "2027-01-31"}, "grant tmp expires (2027-01-31), which dropbear cannot do"},
+		"by hand":  {config.GrantRule{Options: `expiry-time="20270131"`}, "grant tmp expires (expiry-time in options), which dropbear cannot do"},
+		"no limit": {config.GrantRule{Options: "no-pty"}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tc.rule.Name, tc.rule.Keys, tc.rule.Hosts, tc.rule.Users = "tmp", []string{testkeys.Ed25519("guest")}, []string{"ap-*"}, []string{"root"}
+			cfg := &config.Config{Inventory: config.Inventory{Parallel: 1}, Grant: []config.GrantRule{tc.rule}}
+			if err := cfg.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			reg, _ := registry.Build(context.Background(), cfg, registry.BuildOptions{})
+			rules, err := plan.Compile(cfg, reg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := &app{cfg: cfg, reg: reg, rules: rules, local: true, hosts: []string{"ap-1"},
+				dial: func(string) remote.Runner { return remote.Local{Env: env} }}
+			fe := a.fetchAll(context.Background())[0]
+			if fe.err != nil || fe.data.AKFSource != "dropbear" {
+				t.Fatalf("%v %+v", fe.err, fe.data)
+			}
+			hp := a.planHost(fe)
+			if hp.blocked != tc.want || hp.changes() != (tc.want == "") {
+				t.Fatalf("blocked %q, files %+v", hp.blocked, hp.files)
+			}
+		})
 	}
 }
