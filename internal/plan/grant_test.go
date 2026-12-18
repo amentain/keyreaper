@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/amentain/keyreaper/internal/config"
 	"github.com/amentain/keyreaper/internal/plan"
@@ -58,6 +59,51 @@ func TestGrantMatchesGroupsAndHosts(t *testing.T) {
 	}
 }
 
+func TestGrantExpires(t *testing.T) {
+	alice := testkeys.Ed25519("alice@laptop")
+	cfg := &config.Config{
+		Registry: config.Registry{Keys: []config.RegKey{{Name: "alice", Key: alice}}},
+		Grant: []config.GrantRule{
+			{Name: "tmp", Keys: []string{"alice"}, Hosts: []string{"a"}, Expires: "2027-01-31"},
+			{Name: "tmp-opts", Keys: []string{"alice"}, Hosts: []string{"b"}, Options: "no-pty", Expires: "2027-01-31 18:00Z"},
+			{Name: "by-hand", Keys: []string{"alice"}, Hosts: []string{"c"}, Options: `expiry-time="20270131"`},
+			{Name: "forever", Keys: []string{"alice"}, Hosts: []string{"d"}, Options: "no-pty"},
+		},
+	}
+	r, err := compileGrant(t, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := func(s string) time.Time { tm, _ := time.Parse(time.RFC3339, s); return tm }
+	for host, want := range map[string]struct {
+		line              string
+		expires           string
+		expiring, expired bool
+	}{
+		"a": {`expiry-time="20270131" ` + alice, "2027-01-31", true, true},
+		"b": {`no-pty,expiry-time="202701311800Z" ` + alice, "2027-01-31 18:00Z", true, true},
+		// Written by hand: expiring (dropbear cannot), but never skipped as expired.
+		"c": {`expiry-time="20270131" ` + alice, "", true, false},
+		"d": {`no-pty ` + alice, "", false, false},
+	} {
+		g := r.Grants(host)[0]
+		if g.Line(0) != want.line || g.Expires != want.expires || g.Expiring != want.expiring ||
+			g.Expired(at("2027-01-31T20:00:00Z")) != want.expired || g.Expired(at("2027-01-30T00:00:00Z")) {
+			t.Errorf("%s: %q %+v", host, g.Line(0), g)
+		}
+	}
+	g := r.Grants("a")[0]
+	p := r.File(alice + " # elsewhere\n")
+	if !p.Permanent(fp(alice)) {
+		t.Fatal("a plain line is permanent")
+	}
+	p = r.File("")
+	r.GrantFile(&p, g, 0)
+	if p.Permanent(fp(alice)) || !p.ContainsFP(fp(alice)) || p.Changes[0].Detail != "grant tmp, expires 2027-01-31" {
+		t.Fatalf("%q %+v", p.New, p.Changes)
+	}
+}
+
 func TestGrantErrors(t *testing.T) {
 	rsa := testkeys.RSA(2048, "old")
 	ed := testkeys.Ed25519("new")
@@ -78,6 +124,9 @@ func TestGrantErrors(t *testing.T) {
 			Grant:    []config.GrantRule{{Keys: []string{"old"}, Hosts: []string{"*"}}}}, "old key of replace rule swap"},
 		"bad options": {config.Config{Inventory: config.Inventory{Groups: groups},
 			Grant: []config.GrantRule{{Keys: []string{ed}, Groups: []string{"web"}, Options: `from="10.0.0.1" no-pty`}}}, "bad options"},
+		"bad expires": {config.Config{Grant: []config.GrantRule{{Keys: []string{ed}, Hosts: []string{"*"}, Expires: "soon"}}}, `bad expires "soon"`},
+		"expires twice": {config.Config{Grant: []config.GrantRule{{Keys: []string{ed}, Hosts: []string{"*"},
+			Options: `no-pty,expiry-time="20270131"`, Expires: "2027-01-31"}}}, "set expires or expiry-time in options, not both"},
 		"fingerprint only": {config.Config{
 			Registry: config.Registry{Keys: []config.RegKey{{Name: "fp", Fingerprint: fp(ed)}}},
 			Grant:    []config.GrantRule{{Keys: []string{"fp"}, Hosts: []string{"*"}}}}, "known only by fingerprint"},

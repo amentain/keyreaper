@@ -136,6 +136,10 @@ type GrantRule struct {
 	Users []string `yaml:"users" json:"users"`
 	// Options to put in front of each key, e.g. from="10.0.0.0/8",no-pty.
 	Options string `yaml:"options" json:"options"`
+	// Expires makes the access temporary: sshd refuses the keys from this
+	// time on (expiry-time=). "2027-01-31" or "2027-01-31 18:00", in the
+	// host's time zone, or UTC with a trailing Z.
+	Expires string `yaml:"expires" json:"expires"`
 }
 
 // Label names the rule in messages.
@@ -284,6 +288,11 @@ func (c *Config) Validate() error {
 		for _, u := range r.Users {
 			if u == "" || strings.ContainsAny(u, " \t:/") {
 				errs = append(errs, fmt.Errorf("%s: bad user name %q", label, u))
+			}
+		}
+		if r.Expires != "" {
+			if _, err := ParseExpires(r.Expires); err != nil {
+				errs = append(errs, fmt.Errorf("%s: %v", label, err))
 			}
 		}
 		for _, k := range r.Keys {

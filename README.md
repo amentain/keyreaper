@@ -314,6 +314,7 @@ grant:
     groups: [web]               # and/or hosts: ["cache-*"]
     users: [deploy]             # default: the user keyreaper logs in as
     options: 'from="10.0.0.0/8"'
+    expires: 2027-01-31         # optional: temporary access
 ```
 
 ```sh
@@ -340,6 +341,27 @@ keyreaper apply --group web
 * On RouterOS the keys go to `/user ssh-keys` of each user (the usual add,
   then login test). RouterOS cannot restrict a key, so a grant with
   `options` blocks such a host instead of granting more than you asked.
+
+### Temporary access: `expires`
+
+`expires` puts OpenSSH's `expiry-time=` option on the granted keys: from
+that time on sshd refuses them.
+
+* `expires: 2027-01-31` is the start of that day, so the last day of access
+  is January 30. For a time of day write `"2027-01-31 18:00"`.
+* The time is in the host's time zone. End it with `Z` for UTC
+  (`"2027-01-31 18:00Z"`), which needs OpenSSH 9.1 or later on the host.
+* sshd knows `expiry-time` since OpenSSH 7.7. An older sshd refuses a line
+  with an option it does not know, so there the key never works.
+* dropbear and RouterOS cannot expire a key: a grant with `expires` blocks
+  such a host instead of granting for good (also when you write
+  `expiry-time=` into `options` yourself; use one or the other).
+* A key the user already has is left as it is, as with any grant. If that
+  line has no expiry time, `plan` says so: the access is not temporary.
+  Changing `expires` later does not change lines that are already there.
+* Once the time is over, the rule adds nothing any more and `plan` reminds
+  you to drop it. The expired lines stay in the files, harmless; to clean
+  them up, replace the grant with a `reap` rule for the key.
 
 ## Host keys: `hostkeys`
 
