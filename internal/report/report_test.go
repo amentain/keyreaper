@@ -278,10 +278,11 @@ func TestDisplayName(t *testing.T) {
 }
 
 func TestPrintTable(t *testing.T) {
+	month := 34
 	rows := []*report.Row{
 		{FP: "SHA256:replace", Label: "rsa-2048", Name: "alice-old", Status: plan.Replace, Detail: "rule alice-migration",
-			Hosts: []string{"h1", "h2", "h3"}, Users: []string{"root"}},
-		{FP: "SHA256:reap", Label: "rsa-1024", Status: plan.Reap, Detail: "weak RSA",
+			Hosts: []string{"h1", "h2", "h3"}, Users: []string{"root"}, LastLogin: "2026-11-30T08:15:00Z", LogDays: &month},
+		{FP: "SHA256:reap", Label: "rsa-1024", Status: plan.Reap, Detail: "weak RSA", LogDays: &month,
 			Hosts: []string{"h1"}, Users: []string{"a", "b", "c", "d", "e"}, Comments: []string{"bob@legacy"}},
 		{FP: "SHA256:ca", Label: "rsa-1024", Name: "corp-ca", Status: plan.Protected, Detail: "long explanation",
 			Hosts: []string{"h1"}, Users: []string{"a", "b", "c"}},
@@ -290,9 +291,11 @@ func TestPrintTable(t *testing.T) {
 	}
 	var buf bytes.Buffer
 	report.PrintTable(&buf, rows)
+	// Cells that hold a single space, which the column split below would break.
+	out := strings.NewReplacer("LAST LOGIN", "LAST_LOGIN", "none in 34d", "none_in_34d").Replace(buf.String())
 
 	var got [][]string
-	for _, line := range strings.Split(strings.TrimRight(buf.String(), "\n"), "\n") {
+	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
 		// Columns are separated by at least two spaces.
 		var cols []string
 		for _, c := range strings.Split(line, "  ") {
@@ -303,12 +306,12 @@ func TestPrintTable(t *testing.T) {
 		got = append(got, cols)
 	}
 	want := [][]string{
-		{"FINGERPRINT", "TYPE", "NAME", "HOSTS", "USERS", "STATUS"},
-		{"SHA256:replace", "rsa-2048", "alice-old", "3", "root", "→ replace (alice-migration)"},
-		{"SHA256:reap", "rsa-1024", "? (comment: bob@legacy)", "1", "a,b,c,+2", "✗ reap (weak RSA)"},
-		{"SHA256:ca", "rsa-1024", "corp-ca", "1", "a,b,c", "! protected CA"},
-		{"SHA256:unknown", "ed25519", "?", "1", "root", "unknown"},
-		{"SHA256:keep", "ed25519", "carol", "2", "root,deploy", "ok"},
+		{"FINGERPRINT", "TYPE", "NAME", "HOSTS", "USERS", "LAST_LOGIN", "STATUS"},
+		{"SHA256:replace", "rsa-2048", "alice-old", "3", "root", "2026-11-30", "→ replace (alice-migration)"},
+		{"SHA256:reap", "rsa-1024", "? (comment: bob@legacy)", "1", "a,b,c,+2", "none_in_34d", "✗ reap (weak RSA)"},
+		{"SHA256:ca", "rsa-1024", "corp-ca", "1", "a,b,c", "?", "! protected CA"},
+		{"SHA256:unknown", "ed25519", "?", "1", "root", "?", "unknown"},
+		{"SHA256:keep", "ed25519", "carol", "2", "root,deploy", "?", "ok"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("table:\n%s\nparsed as %q\nwant      %q", buf.String(), got, want)
@@ -318,7 +321,7 @@ func TestPrintTable(t *testing.T) {
 func TestPrintTableEmpty(t *testing.T) {
 	var buf bytes.Buffer
 	report.PrintTable(&buf, nil)
-	if got := strings.Join(strings.Fields(buf.String()), " "); got != "FINGERPRINT TYPE NAME HOSTS USERS STATUS" {
+	if got := strings.Join(strings.Fields(buf.String()), " "); got != "FINGERPRINT TYPE NAME HOSTS USERS LAST LOGIN STATUS" {
 		t.Errorf("empty table = %q", buf.String())
 	}
 }
@@ -344,5 +347,46 @@ func TestRowJSON(t *testing.T) {
 	want = `{"fingerprint":"SHA256:x","type":"ed25519","status":"unknown","hosts":[],"users":[]}`
 	if string(bare) != want {
 		t.Errorf("bare row JSON = %s\nwant            %s", bare, want)
+	}
+}
+
+// Last login and the unused_days status come from what scan recorded per
+// occurrence; the allowlist from the host.
+func TestAggregateLastLoginAndStrictHosts(t *testing.T) {
+	used, idle, stranger := testkeys.Ed25519("alice"), testkeys.Ed25519("alice-old"), testkeys.Ed25519("who@knows")
+	rules, reg := compile(t, &config.Config{
+		Inventory: config.Inventory{Groups: map[string][]string{"db": {"db-*"}}},
+		Registry:  config.Registry{Keys: []config.RegKey{{Name: "alice", Key: used}, {Name: "alice-old", Key: idle}}},
+		Reap:      []config.ReapRule{{Name: "alice-old", UnusedDays: 90}},
+		Allowlist: config.Allowlist{Groups: []string{"db"}},
+	})
+	days := func(n int) *int { return &n }
+	login := func(r state.KeyRecord, last string, idle *int) state.KeyRecord {
+		r.LastLogin, r.Idle = last, idle
+		return r
+	}
+	snap := &state.Snapshot{
+		Hosts: []state.HostRecord{{Host: "web-1", Logs: "journal", LogDays: 200}, {Host: "web-2", Logs: "/var/log", LogDays: 34}, {Host: "db-1"}},
+		Keys: []state.KeyRecord{
+			login(rec(t, "web-1", "root", used), "2026-11-30T08:15:00Z", days(18)),
+			login(rec(t, "web-2", "root", used), "2026-12-17T10:00:00Z", days(1)),
+			login(rec(t, "web-1", "root", idle), "", days(200)),
+			login(rec(t, "web-2", "root", idle), "", days(34)),
+			rec(t, "db-1", "root", idle),
+			rec(t, "web-1", "root", stranger),
+			rec(t, "db-1", "root", stranger),
+		},
+	}
+	m := byFP(report.Aggregate(snap, rules, reg))
+	if r := m[parse(t, used).SHA256()]; r.LastLogin != "2026-12-17T10:00:00Z" || r.LastLoginText() != "2026-12-17" || r.Status != plan.Keep {
+		t.Errorf("used = %+v", r)
+	}
+	// Idle long enough on web-1 only; the shortest log history is shown.
+	if r := m[parse(t, idle).SHA256()]; r.Status != plan.Reap || r.Detail != "listed: alice-old, no login for 200+ days" || r.LastLoginText() != "none in 34d" {
+		t.Errorf("idle = %+v, %q", r, r.LastLoginText())
+	}
+	// Unknown on web-1, reaped on the strict db-1: the worse status wins.
+	if r := m[parse(t, stranger).SHA256()]; r.Status != plan.Reap || r.Detail != plan.AllowlistDetail || r.LastLoginText() != "none in 200d" {
+		t.Errorf("stranger = %+v, %q", r, r.LastLoginText())
 	}
 }
