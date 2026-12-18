@@ -411,7 +411,9 @@ For each host, `apply`:
 A host is blocked rather than left without host keys, and when sshd uses
 `HostCertificate` or its explicit `HostKey` lines have no place for a new
 type: keyreaper never edits `sshd_config`. Linux and FreeBSD with OpenSSH
-only; reading host keys needs root, `inventory.sudo` or `inventory.doas`.
+only: on other systems (macOS, OpenBSD, …) the keys are listed but the host
+is blocked, and dropbear and RouterOS hosts are skipped. Reading host keys
+needs root, `inventory.sudo` or `inventory.doas`.
 
 Only your own `known_hosts` is edited (the files `ssh -G <host>` names).
 Other people and machines will see "host identification has changed": warn

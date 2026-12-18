@@ -78,7 +78,7 @@ reload() {
 func FetchHostKeys(ctx context.Context, r Runner) (*HostKeys, error) {
 	n := nonce()
 	script := hostKeyPrelude + "N=" + n + `
-echo "@@$N os $(uname -s)"
+echo "@@$N os ${KR_OS:-$(uname -s)}"
 echo "@@$N boot $(cat /proc/sys/kernel/random/boot_id 2>/dev/null || sysctl -n kern.boottime 2>/dev/null || true)"
 if command -v ssh-keygen >/dev/null 2>&1; then echo "@@$N keygen"; fi
 if [ -z "$T" ]; then echo "@@$N nosshd $("$SSHD" -T </dev/null 2>&1 | head -n 1)"; exit 0; fi

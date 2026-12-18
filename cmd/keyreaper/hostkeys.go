@@ -51,11 +51,18 @@ func parseHostPub(pub string) *sshkey.Key {
 	return k
 }
 
+// hostKeysOS: the systems whose host key handling (paths, stat, reload)
+// keyreaper knows. Elsewhere a host is listed but never changed.
+func hostKeysOS(os string) bool { return os == "Linux" || os == "FreeBSD" }
+
 // planHostKeys decides what to do with the host keys of one machine:
 // retire rules first, then --regenerate for the keys that stay, then a
 // new key for every ensure type the host would lack. It never plans to
 // leave a host without host keys.
 func planHostKeys(cfg config.Hostkeys, hk *remote.HostKeys, regenerate bool) (changes []remote.HostKeyChange, blocked string) {
+	if !hostKeysOS(hk.OS) {
+		return nil, hk.OS + ": host keys are rotated only on Linux and FreeBSD"
+	}
 	if len(hk.Certs) > 0 {
 		return nil, "sshd uses HostCertificate (" + strings.Join(hk.Certs, ", ") + "): rotate keys together with their certificates, through your CA"
 	}
