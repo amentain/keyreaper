@@ -64,6 +64,7 @@ keyreaper whois SHA256:abc...                 # or a registry name, or a .pub fi
 keyreaper plan                                # per-host diff, nothing is written
 keyreaper apply                               # asks you to type "reap"; --yes to skip
 keyreaper rollback lb-01                      # undo the last apply on a host
+keyreaper prune --keep 3                      # remove old backups from the hosts; asks you to type "prune"
 ```
 
 Common flags: `-c FILE`, `--limit 'web-*,lb-*'`, `--group web` (hosts of
@@ -81,7 +82,25 @@ what it reads and changes, its flags, examples and exit codes.
 | config backup from `sow` | `config.yml.bak` next to the config |
 | last scan | `~/.local/state/keyreaper/last-scan.json` (`$XDG_STATE_HOME`, `$KEYREAPER_STATE` honoured) |
 | apply journals (for `rollback`) | `~/.local/state/keyreaper/journal/<host>/<timestamp>.json` |
-| backups on the hosts | `authorized_keys.keyreaper.<UTC timestamp>` next to each changed file |
+| backups on the hosts | `authorized_keys.keyreaper.<UTC timestamp>` next to each changed file; `prune` removes old ones |
+
+### Old backups: `prune`
+
+Every `apply` leaves a backup next to each file it changes, and they stay
+until you remove them:
+
+```sh
+keyreaper prune --keep 3 -n        # show what would go, change nothing
+keyreaper prune --keep 3           # the newest 3 backups of each file stay
+keyreaper prune --older 30d        # backups younger than 30 days stay
+keyreaper prune --keep 1 --older 2w --group web
+```
+
+With both limits a backup goes only if it is beyond the newest N and older
+than the age (taken from the timestamp in its name). The backups of the
+latest apply on a host, by the journal on this machine, always stay, so
+`rollback <host>` keeps working. `rollback --ts` of an older apply whose
+backups are gone says so and restores nothing.
 
 ## Your own key: `sow`
 

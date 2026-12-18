@@ -130,6 +130,41 @@ Examples:
 
 Exit status: 0 ok, 1 error.`,
 
+	"prune": `Usage: keyreaper prune [flags]
+
+Remove old backups from the hosts. Every apply leaves a copy of each file
+it changes next to it, <file>.keyreaper.<UTC timestamp>, and nothing else
+ever deletes them. prune looks next to every authorized_keys file of
+every user, prints the backups it would remove host by host, asks you to
+type "prune", then removes them.
+
+Say what to keep with at least one of:
+
+  --keep N      the newest N backups of each file stay
+  --older AGE   backups younger than AGE stay (30d, 2w, 36h)
+
+With both, a backup goes only if it is beyond the newest N and older than
+AGE. The age is the timestamp in the name, not the file's mtime.
+
+rollback keeps working: the backups of the latest apply on a host (the
+newest journal in ~/.local/state/keyreaper/journal/<host>/ on this
+machine) are never removed, whatever the limits say. An older apply whose
+backups were pruned can no longer be undone with "rollback --ts";
+rollback then says so and restores nothing. Journals of other operators
+are not known here: prune with a --keep or --older that covers them.
+
+Only regular files named exactly <file>.keyreaper.<timestamp> are
+touched. RouterOS hosts have no backups and are skipped.
+
+Examples:
+  keyreaper prune --keep 3 -n
+  keyreaper prune --keep 3
+  keyreaper prune --older 30d --group web
+  keyreaper prune --keep 1 --older 2w --limit 'db-*' --yes
+
+Exit status: 0 ok, 1 error or aborted, 3 some hosts unreachable or not
+pruned.`,
+
 	"whois": `Usage: keyreaper whois [flags] <ref>
 
 Who owns a key and where it lives, from the last scan (run "keyreaper
