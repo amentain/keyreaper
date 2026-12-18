@@ -40,9 +40,6 @@ in the README under [Not yet](README.md#not-yet).
   the latest release, download the binary for this OS/arch, verify its
   checksum and replace the running binary; `--check` only reports whether a
   newer version exists. Depends on the release build above.
-* **Tests for packages that have none**: `registry`, `inventory`, `report`,
-  `state`. First of all `ssh_config` parsing with `Include`, and parsing of
-  GitHub/GitLab keys.
 
 ## Later
 

@@ -87,7 +87,14 @@ func readSSHConfigDepth(p string, depth int) ([]string, error) {
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		fields := strings.Fields(strings.ReplaceAll(sc.Text(), "=", " "))
-		if len(fields) < 2 || strings.HasPrefix(fields[0], "#") {
+		// A "#" word starts a comment, also at the end of a line.
+		for i, f := range fields {
+			if strings.HasPrefix(f, "#") {
+				fields = fields[:i]
+				break
+			}
+		}
+		if len(fields) < 2 {
 			continue
 		}
 		switch strings.ToLower(fields[0]) {
