@@ -33,6 +33,9 @@ type Inventory struct {
 	VerifyIdentity string `yaml:"verify_identity" json:"verify_identity"`
 	// Run remote scripts through "sudo -n" (for non-root logins).
 	Sudo bool `yaml:"sudo" json:"sudo"`
+	// Hosts (globs) where "doas -n" is used instead (OpenBSD, FreeBSD),
+	// whatever Sudo says. ["*"] for every host.
+	Doas []string `yaml:"doas" json:"doas"`
 	// Hosts (globs) known to be MikroTik RouterOS. Others are detected:
 	// this only saves a round trip.
 	RouterOS []string `yaml:"routeros" json:"routeros"`
@@ -225,6 +228,11 @@ func (c *Config) Validate() error {
 			if _, err := path.Match(p, ""); err != nil {
 				errs = append(errs, fmt.Errorf("inventory.groups.%s: bad glob %q", name, p))
 			}
+		}
+	}
+	for _, p := range c.Inventory.Doas {
+		if _, err := path.Match(p, ""); err != nil {
+			errs = append(errs, fmt.Errorf("inventory.doas: bad glob %q", p))
 		}
 	}
 	for _, g := range c.Allowlist.Groups {

@@ -128,7 +128,8 @@ Compute the same plan as "keyreaper plan", print it, ask you to type
   2. a journal of the changed files is saved locally after each file
      (~/.local/state/keyreaper/journal/<host>/), for rollback;
   3. keyreaper logs in again on a fresh connection with verify_identity
-     (and "sudo -n true" with inventory.sudo). If that fails, every file
+     (and "sudo -n true" with inventory.sudo, "doas -n true" on
+     inventory.doas hosts). If that fails, every file
      on the host is restored through the connection still open, and
      files apply created are removed.
 
@@ -192,6 +193,7 @@ Exit status: 0 clean, 1 error (config, inventory), 3 nothing found but
 some hosts were unreachable, 4 drift.`,
 
 	"rollback": `Usage: keyreaper rollback [flags] <host>
+       keyreaper rollback [flags] --all | --group NAMES | --limit GLOBS
 
 Restore the files changed by an apply on <host> from the backups that
 apply left there, newest change first; a file apply created is removed
@@ -201,14 +203,32 @@ scan/plan/apply. By default the latest apply is undone; --ts picks an
 earlier one (the journal file names in
 ~/.local/state/keyreaper/journal/<host>/ are the timestamps).
 
-The config is read only for how to connect (user, identity, sudo,
-ssh_options). No login test is run afterwards.
+Several hosts at once: one apply run journals every host it changes
+under the same timestamp. --all, --group and --limit select hosts among
+those with a journal on this machine (--limit and group globs match the
+host names; with both, hosts in both), take the latest run on the
+selected hosts, or the one named by --ts, and undo it on every selected
+host that it changed. keyreaper prints what will be undone on each host
+and asks you to type "rollback"; -n stops there, --yes skips the
+question. Hosts are done in parallel (-j); one that fails does not stop
+the others. With --ts, a host changed again by a later apply is marked
+in the list: only the files of the chosen run go back to their state
+before it. Hosts that apply rolled back by itself are in its run too;
+undoing them again changes nothing.
+
+The config is read only for how to connect (user, identity, sudo, doas,
+ssh_options, groups). No login test is run afterwards.
 
 Examples:
   keyreaper rollback lb-01
   keyreaper rollback --ts 20261203T101500Z lb-01
+  keyreaper rollback --all -n              # the last apply: what would go back
+  keyreaper rollback --all
+  keyreaper rollback --group web --yes
+  keyreaper rollback --limit 'web-*' --ts 20261203T101500Z
 
-Exit status: 0 ok, 1 error.`,
+Exit status: 0 ok, 1 error or aborted, 2 bad usage, 3 some hosts not
+rolled back.`,
 
 	"prune": `Usage: keyreaper prune [flags]
 
