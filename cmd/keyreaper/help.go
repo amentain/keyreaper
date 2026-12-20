@@ -317,8 +317,9 @@ rollback puts the old key files back on <host> from their backups,
 reloads sshd and restores your known_hosts entries, from the journal in
 ~/.local/state/keyreaper/hostkeys/<host>/ on this machine.
 
-Linux and FreeBSD with OpenSSH only: dropbear and RouterOS hosts are
-skipped. Reading host keys needs root (or inventory.sudo / doas). The backups
+Linux and FreeBSD with OpenSSH only: on other systems (macOS, OpenBSD...)
+the keys are listed but plan and apply block the host; dropbear and
+RouterOS hosts are skipped. Reading host keys needs root (or inventory.sudo / doas). The backups
 hold private keys, mode 600 like the originals; remove them when you no
 longer want to roll back.
 

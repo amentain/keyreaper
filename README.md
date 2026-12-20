@@ -87,6 +87,10 @@ the plan.
 | last scan | `~/.local/state/keyreaper/last-scan.json` (`$XDG_STATE_HOME`, `$KEYREAPER_STATE` honoured) |
 | apply journals (for `rollback`) | `~/.local/state/keyreaper/journal/<host>/<timestamp>.json` |
 | backups on the hosts | `authorized_keys.keyreaper.<UTC timestamp>` next to each changed file; `prune` removes old ones |
+| `hostkeys` journals (for `hostkeys rollback`) | `~/.local/state/keyreaper/hostkeys/<host>/<timestamp>.json` |
+| new host keys to hand out | `~/.local/state/keyreaper/hostkeys/<timestamp>.known_hosts` |
+| `known_hosts` backup from `hostkeys` | `known_hosts.keyreaper.<UTC timestamp>` next to the file |
+| host key backups | `/etc/ssh/<key file>.keyreaper.<timestamp>`, kept until you remove them |
 
 ### Undoing an apply: `rollback`
 
@@ -407,7 +411,9 @@ For each host, `apply`:
 A host is blocked rather than left without host keys, and when sshd uses
 `HostCertificate` or its explicit `HostKey` lines have no place for a new
 type: keyreaper never edits `sshd_config`. Linux and FreeBSD with OpenSSH
-only; reading host keys needs root, `inventory.sudo` or `inventory.doas`.
+only: on other systems (macOS, OpenBSD, …) the keys are listed but the host
+is blocked, and dropbear and RouterOS hosts are skipped. Reading host keys
+needs root, `inventory.sudo` or `inventory.doas`.
 
 Only your own `known_hosts` is edited (the files `ssh -G <host>` names).
 Other people and machines will see "host identification has changed": warn
