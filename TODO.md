@@ -9,6 +9,3 @@ the git history keeps them.
 * **Pruning host key backups.** `keyreaper hostkeys` leaves
   `<file>.keyreaper.<timestamp>` copies of the old keys in `/etc/ssh`, with
   the old private keys in them, and nothing removes them yet.
-* **Two-phase rotation.** Keep the old host key for a while, so that other
-  clients learn the new one through OpenSSH's `UpdateHostKeys` before the
-  old one goes.
